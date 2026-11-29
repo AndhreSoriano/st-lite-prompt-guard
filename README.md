@@ -14,11 +14,11 @@ Extensión ultraligera para **SillyTavern** optimizada para **Termux + Android /
 
 ---
 
-## 1. Optimizaciones globales incluidas (`v1.7.0`)
+## 1. Optimizaciones globales incluidas (`v1.8.0`)
 
-1. **Streaming Ligero + Acelerador automático de Regex (Global / Personaje / Preset):**
+1. **Streaming Ligero + Acelerador automático de Regex v2 (Global / Personaje / Preset):**
    - **Streaming ligero (v1.7.0):** durante el streaming (`STREAM_TOKEN_RECEIVED`), pospone automáticamente los scripts Regex puramente visuales/pesados (HTML complejo, tablas, `<style>`, SVG, `@keyframes` o expresiones largas) y los aplica una única vez al finalizar el mensaje, eliminando los tirones mientras el bot escribe.
-   - **Pre-filtro literal O(1) (v1.4.0):** intercepta `RegexProvider.instance.get()` y verifica con `includes()` las subcadenas literales obligatorias antes de ejecutar la expresión regular completa, sin desactivar ningún script.
+   - **Pre-filtro literal O(1) simple y multi-rama `|` (v1.8.0):** intercepta `RegexProvider.instance.get()` y verifica con `includes()` las subcadenas literales obligatorias (incluyendo patrones con alternancia `A|B|C` y caché circular de minúsculas) antes de ejecutar la expresión regular completa, sin desactivar ningún script.
    - **Controles rápidos en 1 clic:** en **Extensions → Lite Prompt Guard (Mobile)** muestra estadísticas combinadas (Global, Personaje y Preset) y permite desactivar los Regex visuales pesados o pausar todos los Regex del preset actual al instante.
 
 2. **Toggles instantáneos O(1) y secciones colapsables en Prompt Manager (cualquier preset):**
@@ -30,9 +30,10 @@ Extensión ultraligera para **SillyTavern** optimizada para **Termux + Android /
 3. **Render Guard contra lag al borrar, editar o recibir mensajes:**
    - En SillyTavern, `MESSAGE_DELETED`, `MESSAGE_EDITED` y `MESSAGE_RECEIVED` disparan `PromptManager.renderDebounced()` → `tryGenerate()` incluso con el panel lateral cerrado. El **Render Guard** pospone esos re-renders hasta que realmente necesites abrir el panel (apertura en 0 ms si solo cambió el chat).
 
-4. **Virtualización CSS global, GPU Lite y limpieza móvil:**
-   - **Virtualización `content-visibility: auto` (v1.7.0):** aplicada a mensajes del chat (`.mes`), tarjetas de personajes y grupos (`.character_select`), entradas de Lorebook/World Info (`.world_entry`), avatares de persona (`.avatar-container`) y listas de scripts Regex.
-   - **Modo GPU Lite + pausa de `@keyframes` (v1.7.0):** desactiva `backdrop-filter: blur`, sombras y transiciones UI pesadas, y pausa animaciones CSS continuas en mensajes anteriores al último.
+4. **Virtualización CSS global, GPU Lite, Modo Reposo Seguro y WakeLock (`v1.8.0`):**
+   - **Virtualización `content-visibility: auto` + compactación de mensajes antiguos (`>25`, v1.8.0):** aplicada a mensajes del chat (`.mes`), tarjetas de personajes y grupos (`.character_select`), entradas de Lorebook/World Info (`.world_entry`), avatares de persona (`.avatar-container`) y listas de scripts Regex, con aislamiento `contain: layout style paint` en mensajes antiguos.
+   - **Modo GPU Lite + pausa de `@keyframes`:** desactiva `backdrop-filter: blur`, sombras y transiciones UI pesadas, y pausa animaciones CSS continuas en mensajes anteriores al último.
+   - **Modo reposo visual seguro + WakeLock anti-corte (v1.8.0):** pausa todas las animaciones CSS (`animation-play-state: paused`) tras 12 s sin tocar la pantalla o al pasar a segundo plano (**sin detener jamás peticiones de red ni generaciones en curso**), y mantiene la pantalla encendida (`navigator.wakeLock`) mientras el bot está generando respuesta para que Android no apague la pantalla ni corte el streaming.
    - **Carga diferida (`loading="lazy"`, `decoding="async"`):** en imágenes del chat, lista de personajes, avatares de persona y barra `HotSwap`.
    - **Auto-colapso** de bloques de razonamiento (`thinking` / `<details>`) en mensajes antiguos y **Escudo CSS** en `.mes_text` para evitar solapamientos en pantalla móvil.
 

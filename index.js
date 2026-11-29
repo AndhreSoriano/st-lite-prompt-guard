@@ -1,16 +1,16 @@
 /**
- * Lite Prompt Guard (Mobile) v1.7.0
+ * Lite Prompt Guard (Mobile) v1.8.0
  *
  * Optimizador ultraligero global para SillyTavern en Termux / Android / Brave (cualquier preset):
  * 1. Prompt Manager (cualquier preset): cero reconstrucción del DOM, toggle O(1) (<0.1 ms),
  *    apertura de secciones O(sección) para divisores universales (===, ---, ***, ═══, ━, ───),
  *    sortable()/touch-punch desactivados por defecto (botón ⇅) y persistencia inteligente en reposo.
- * 2. Streaming Ligero + Acelerador de Regex (Global / Personaje / Preset): pospone Regex visuales
+ * 2. Streaming Ligero + Acelerador de Regex v2 (Global / Personaje / Preset): pospone Regex visuales
  *    pesados durante el streaming y los aplica una sola vez al terminar; pre-filtro literal O(1)
- *    sin desactivar ningún script.
+ *    tanto para patrones simples como multi-rama (|) con caché circular de minúsculas.
  * 3. Virtualización CSS global (chat, personajes, lorebooks, grupos, avatares y listas regex),
- *    Modo GPU Lite con pausa de animaciones @keyframes en mensajes antiguos, lazy images,
- *    auto-colapso de thinking, Render Guard y escudo CSS en .mes_text.
+ *    compactación de mensajes antiguos (>25), Modo GPU Lite, Modo reposo visual seguro (pausa
+ *    animaciones CSS en inactividad/2º plano sin detener generaciones) y WakeLock anti-corte.
  */
 
 import * as stScript from '../../../../script.js';
@@ -35,12 +35,18 @@ const DEFAULT_SETTINGS = Object.freeze({
     cssGuardEnabled: true,
     regexPrefilterEnabled: true,
     streamLiteEnabled: true,
+    domTrimEnabled: true,
+    idlePowerSaveEnabled: true,
+    keepAwakeOnGenerate: true,
 });
 
 const SEARCH_DEBOUNCE_MS = 120;
 const RENDER_DEBOUNCE_MS = 250;
 const SMART_SAVE_IDLE_MS = 3500;
 const SMART_SAVE_MAX_WAIT_MS = 15000;
+const IDLE_TIMEOUT_MS = 12000;
+const OLD_MESSAGE_KEEP_COUNT = 25;
+const LOWER_CACHE_SIZE = 4;
 const SECTION_DIVIDER_REGEX = /^(?:={2,}|-{3,}|\*{3,}|_{3,}|═{2,}|━+|─{3,}|[~～]{3,}|[┌┏╔][─━═]+|(?:[⭐★☆✦✧◈◆❖▶▸•§]|[\u{1F300}-\u{1FAFF}])\s*[─━═=-]{2,})/u;
 const SUBHEADER_REGEX = /^<[^>]+>$/;
 const HEAVY_NEMO_REGEX_PATTERN = /\b(mental\s*projection|magpie|tracker\s*ui|emoji\s*fx|nemo\s*mp)\b/i;
@@ -83,8 +89,8 @@ let regexSkippedCount = 0;
 let streamSkippedCount = 0;
 let isActivelyStreaming = false;
 let streamDeferredHit = false;
-let lastLowerSrc = '';
-let lastLowerVal = '';
+const lowerCacheRing = [];
+let lowerCacheCursor = 0;
 
 let pendingSettingsSave = false;
 let smartSaveTimer = null;
@@ -94,6 +100,10 @@ let smartSaveFirstQueuedAt = 0;
 let searchDebounceTimer = null;
 let renderDebouncedTimer = null;
 let sortableTimer = null;
+let idleTimer = null;
+let wakeLockSafetyTimer = null;
+let activeWakeLock = null;
+let idlePowerListenersBound = false;
 let visibilityFrameId = null;
 let chatMaintenanceFrameId = null;
 
@@ -320,6 +330,25 @@ function injectBaseStyles() {
             padding: 6px 10px;
             font-size: 12px;
             cursor: pointer;
+        }
+
+        /* Compactación de mensajes antiguos (>25) para ahorrar RAM y layout en chats largos */
+        #chat > .mes.lpg-old-mes {
+            content-visibility: auto !important;
+            contain: layout style paint !important;
+            contain-intrinsic-size: auto 160px !important;
+        }
+
+        #chat > .mes.lpg-old-mes * {
+            animation: none !important;
+            filter: none !important;
+            will-change: auto !important;
+        }
+
+        /* Modo reposo visual: pausa animaciones CSS sin tocar red, fetch ni generación en curso */
+        html.lpg-idle *,
+        html.lpg-tab-hidden * {
+            animation-play-state: paused !important;
         }
     `);
 }
@@ -854,6 +883,27 @@ function collapseOldReasoningBlocks() {
 }
 
 /**
+ * Compacta mensajes antiguos más allá de los últimos OLD_MESSAGE_KEEP_COUNT (25)
+ * para contener su costo de layout, pintura y capas GPU en chats largos.
+ */
+function trimOldChatMessages() {
+    const chat = document.getElementById('chat');
+    if (!chat) return;
+
+    const enabled = getSettings().domTrimEnabled;
+    const messages = chat.querySelectorAll(':scope > .mes');
+    const cutoff = Math.max(0, messages.length - OLD_MESSAGE_KEEP_COUNT);
+
+    for (let i = 0; i < messages.length; i++) {
+        const shouldTrim = enabled && i < cutoff;
+        const msg = messages[i];
+        if (msg.classList.contains('lpg-old-mes') !== shouldTrim) {
+            msg.classList.toggle('lpg-old-mes', shouldTrim);
+        }
+    }
+}
+
+/**
  * Programa mantenimiento ligero del chat en un único requestAnimationFrame.
  */
 function scheduleChatMaintenance() {
@@ -861,6 +911,7 @@ function scheduleChatMaintenance() {
     chatMaintenanceFrameId = requestAnimationFrame(() => {
         chatMaintenanceFrameId = null;
         collapseOldReasoningBlocks();
+        trimOldChatMessages();
         const chat = document.getElementById('chat');
         if (chat) applyLazyImagesIn(chat);
     });
@@ -905,13 +956,14 @@ function observeLazyContainers() {
                     }
                 }
             }
-            if (getSettings().autoCollapseReasoning) {
+            if (getSettings().autoCollapseReasoning || getSettings().domTrimEnabled) {
                 scheduleChatMaintenance();
             }
         });
         chatObserver.observe(chat, { childList: true, subtree: false });
         applyLazyImagesIn(chat);
         collapseOldReasoningBlocks();
+        trimOldChatMessages();
     }
 
     for (const id of ['rm_print_characters_block', 'user_avatar_block', 'HotSwapWrapper']) {
@@ -1756,29 +1808,43 @@ function finishStreamingPass(mesIdHint) {
 }
 
 /**
- * Extrae una subcadena literal obligatoria (longitud >= 3) de una expresión regular.
- * Solo acepta secuencias sin '|' de nivel superior y grupos obligatorios sin cuantificadores opcionales.
- * @param {string} pattern
+ * Divide una expresión regular por '|' de nivel superior (fuera de paréntesis y clases '[...]').
+ * @param {string} src
+ * @returns {string[]}
+ */
+function splitTopLevelPipes(src) {
+    const branches = [];
+    let depth = 0;
+    let inClass = false;
+    let start = 0;
+
+    for (let i = 0; i < src.length; i++) {
+        const ch = src[i];
+        if (ch === '\\') { i++; continue; }
+        if (inClass) { if (ch === ']') inClass = false; continue; }
+        if (ch === '[') { inClass = true; continue; }
+        if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        else if (ch === '|' && depth === 0) {
+            branches.push(src.slice(start, i));
+            start = i + 1;
+        }
+    }
+    branches.push(src.slice(start));
+    return branches;
+}
+
+/**
+ * Extrae una subcadena literal obligatoria (longitud >= 3) de una única rama de expresión regular
+ * sin '|' de nivel superior.
+ * @param {string} branchPattern
  * @returns {string | null}
  */
-function extractRequiredLiteral(pattern) {
-    if (!pattern || typeof pattern !== 'string') return null;
+function extractSingleBranchLiteral(branchPattern) {
+    if (!branchPattern || typeof branchPattern !== 'string') return null;
     const literals = [];
 
-    const hasTopLevelPipe = (src) => {
-        let depth = 0;
-        let inClass = false;
-        for (let i = 0; i < src.length; i++) {
-            const ch = src[i];
-            if (ch === '\\') { i++; continue; }
-            if (inClass) { if (ch === ']') inClass = false; continue; }
-            if (ch === '[') { inClass = true; continue; }
-            if (ch === '(') depth++;
-            else if (ch === ')') depth--;
-            else if (ch === '|' && depth === 0) return true;
-        }
-        return false;
-    };
+    const hasTopLevelPipe = (src) => splitTopLevelPipes(src).length > 1;
 
     const isOptionalQuantifierAt = (src, idx) => {
         if (idx >= src.length) return false;
@@ -1893,27 +1959,64 @@ function extractRequiredLiteral(pattern) {
         flush();
     };
 
-    scanSequence(pattern);
+    scanSequence(branchPattern);
     literals.sort((a, b) => b.length - a.length);
     return literals[0] || null;
 }
 
 /**
- * Cachea el último string convertido a minúsculas para pre-filtros case-insensitive.
+ * Extrae uno o varios literales obligatorios (soporta tanto secuencias simples como
+ * alternancias A|B|C de hasta 8 ramas cuando TODAS las ramas tienen un literal >= 3 chars).
+ * @param {string} pattern
+ * @returns {{ literals: string[], minLen: number } | null}
+ */
+function extractRequiredLiterals(pattern) {
+    if (!pattern || typeof pattern !== 'string') return null;
+    const branches = splitTopLevelPipes(pattern);
+    if (branches.length === 0 || branches.length > 8) return null;
+
+    if (branches.length === 1) {
+        const lit = extractSingleBranchLiteral(branches[0]);
+        return lit ? { literals: [lit], minLen: lit.length } : null;
+    }
+
+    const unique = [];
+    let minLen = Infinity;
+    for (let i = 0; i < branches.length; i++) {
+        const lit = extractSingleBranchLiteral(branches[i]);
+        if (!lit) return null;
+        if (lit.length < minLen) minLen = lit.length;
+        if (!unique.includes(lit)) unique.push(lit);
+    }
+
+    return unique.length > 0 ? { literals: unique, minLen } : null;
+}
+
+/**
+ * Cachea los últimos LOWER_CACHE_SIZE strings convertidos a minúsculas para pre-filtros case-insensitive.
  * @param {string} str
  * @returns {string}
  */
 function getLowerCached(str) {
-    if (str === lastLowerSrc) return lastLowerVal;
-    lastLowerSrc = str;
-    lastLowerVal = str.toLowerCase();
-    return lastLowerVal;
+    for (let i = 0; i < lowerCacheRing.length; i++) {
+        if (lowerCacheRing[i].src === str) {
+            return lowerCacheRing[i].lower;
+        }
+    }
+    const lower = str.toLowerCase();
+    if (lowerCacheRing.length < LOWER_CACHE_SIZE) {
+        lowerCacheRing.push({ src: str, lower });
+    } else {
+        lowerCacheRing[lowerCacheCursor] = { src: str, lower };
+        lowerCacheCursor = (lowerCacheCursor + 1) % LOWER_CACHE_SIZE;
+    }
+    return lower;
 }
 
 /**
  * Envuelve RegexProvider.instance.get() para añadir:
  * 1. Streaming Guard: omite Regex visuales pesados mientras el bot está escribiendo en vivo.
- * 2. Pre-filtro literal O(1)/includes(): salta Regex sin modificar ni desactivar ningún script.
+ * 2. Pre-filtro literal O(1)/includes() v2: salta Regex simples y multi-rama (|) sin desactivar ningún script.
  */
 async function patchRegexProvider() {
     const engine = await getRegexEngine();
@@ -1937,19 +2040,25 @@ async function patchRegexProvider() {
             return regex;
         }
 
-        let requiredLiteral;
+        let spec;
         if (requiredLiteralCache.has(regexString)) {
-            requiredLiteral = requiredLiteralCache.get(regexString);
+            spec = requiredLiteralCache.get(regexString);
         } else {
-            requiredLiteral = extractRequiredLiteral(regex.source);
+            spec = extractRequiredLiterals(regex.source);
             if (requiredLiteralCache.size >= 1500) {
                 requiredLiteralCache.clear();
             }
-            requiredLiteralCache.set(regexString, requiredLiteral);
+            requiredLiteralCache.set(regexString, spec);
         }
 
         const icase = regex.ignoreCase;
-        const requiredLower = requiredLiteral && icase ? requiredLiteral.toLowerCase() : null;
+        const hasSpec = Boolean(spec && spec.literals.length > 0);
+        const minLen = hasSpec ? spec.minLen : 0;
+        const matchLiterals = hasSpec
+            ? (icase ? spec.literals.map((l) => l.toLowerCase()) : spec.literals)
+            : null;
+        const isSingle = Boolean(matchLiterals && matchLiterals.length === 1);
+        const singleLit = isSingle ? matchLiterals[0] : null;
 
         Object.defineProperty(regex, Symbol.replace, {
             configurable: true,
@@ -1962,15 +2071,29 @@ async function patchRegexProvider() {
                         streamSkippedCount++;
                         return target;
                     }
-                    if (requiredLiteral && settings.regexPrefilterEnabled) {
-                        if (icase) {
-                            if (!getLowerCached(target).includes(requiredLower)) {
+                    if (hasSpec && settings.regexPrefilterEnabled) {
+                        if (target.length < minLen) {
+                            regexSkippedCount++;
+                            return target;
+                        }
+                        const hay = icase ? getLowerCached(target) : target;
+                        if (isSingle) {
+                            if (!hay.includes(singleLit)) {
                                 regexSkippedCount++;
                                 return target;
                             }
-                        } else if (!target.includes(requiredLiteral)) {
-                            regexSkippedCount++;
-                            return target;
+                        } else {
+                            let foundAny = false;
+                            for (let i = 0; i < matchLiterals.length; i++) {
+                                if (hay.includes(matchLiterals[i])) {
+                                    foundAny = true;
+                                    break;
+                                }
+                            }
+                            if (!foundAny) {
+                                regexSkippedCount++;
+                                return target;
+                            }
                         }
                     }
                 }
@@ -2132,6 +2255,101 @@ async function restoreAllPresetRegexes() {
 }
 
 /**
+ * Gestiona el modo reposo visual (pausa animaciones CSS tras 12s sin tocar pantalla o al ocultar pestaña)
+ * y el WakeLock de pantalla durante generaciones activas para que Android no corte respuestas largas.
+ * NUNCA detiene peticiones fetch, WebSockets ni generaciones en curso.
+ */
+function syncIdlePowerState() {
+    const enabled = getSettings().idlePowerSaveEnabled;
+    const root = document.documentElement;
+    if (!enabled) {
+        if (idleTimer !== null) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+        }
+        root.classList.remove('lpg-idle', 'lpg-tab-hidden');
+        return;
+    }
+
+    root.classList.toggle('lpg-tab-hidden', Boolean(document.hidden));
+}
+
+function resetIdleTimer() {
+    const root = document.documentElement;
+    if (root.classList.contains('lpg-idle')) {
+        root.classList.remove('lpg-idle');
+    }
+    if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+    }
+    if (!getSettings().idlePowerSaveEnabled || document.hidden) return;
+
+    idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (getSettings().idlePowerSaveEnabled) {
+            document.documentElement.classList.add('lpg-idle');
+        }
+    }, IDLE_TIMEOUT_MS);
+}
+
+async function acquireGenerationWakeLock() {
+    if (!getSettings().keepAwakeOnGenerate || document.hidden) return;
+    if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+
+    try {
+        if (activeWakeLock) return;
+        activeWakeLock = await navigator.wakeLock.request('screen');
+        activeWakeLock.addEventListener?.('release', () => {
+            activeWakeLock = null;
+        });
+        if (wakeLockSafetyTimer !== null) clearTimeout(wakeLockSafetyTimer);
+        wakeLockSafetyTimer = setTimeout(() => {
+            wakeLockSafetyTimer = null;
+            releaseGenerationWakeLock();
+        }, 180000);
+    } catch (_err) {
+        // Ignorar silenciosamente si el navegador o nivel de batería rechaza el WakeLock
+    }
+}
+
+async function releaseGenerationWakeLock() {
+    if (wakeLockSafetyTimer !== null) {
+        clearTimeout(wakeLockSafetyTimer);
+        wakeLockSafetyTimer = null;
+    }
+    if (!activeWakeLock) return;
+    const lock = activeWakeLock;
+    activeWakeLock = null;
+    try {
+        await lock.release();
+    } catch (_err) {
+        // Ignorar errores al liberar
+    }
+}
+
+function setupIdleAndWakeLockManager() {
+    if (idlePowerListenersBound) return;
+    idlePowerListenersBound = true;
+
+    const onActivity = () => resetIdleTimer();
+    window.addEventListener('pointerdown', onActivity, { passive: true });
+    window.addEventListener('touchstart', onActivity, { passive: true });
+    window.addEventListener('keydown', onActivity, { passive: true });
+    window.addEventListener('wheel', onActivity, { passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            resetIdleTimer();
+        }
+        syncIdlePowerState();
+    });
+
+    syncIdlePowerState();
+    resetIdleTimer();
+}
+
+/**
  * Añade el panel minimalista en Extensiones con los toggles de rendimiento global de SillyTavern.
  */
 function mountExtensionSettings() {
@@ -2174,6 +2392,10 @@ function mountExtensionSettings() {
                     <input type="checkbox" id="lpg-setting-cv" />
                     <span>Virtualización CSS global (chat, personajes, lorebooks, personas y listas regex)</span>
                 </label>
+                <label class="lpg-check-row" for="lpg-setting-dom-trim">
+                    <input type="checkbox" id="lpg-setting-dom-trim" />
+                    <span>Compactar mensajes antiguos (&gt;25) para ahorrar RAM y GPU en chats largos</span>
+                </label>
                 <label class="lpg-check-row" for="lpg-setting-gpu-lite">
                     <input type="checkbox" id="lpg-setting-gpu-lite" />
                     <span>Modo GPU Lite + pausar animaciones @keyframes en mensajes antiguos</span>
@@ -2190,11 +2412,19 @@ function mountExtensionSettings() {
                     <input type="checkbox" id="lpg-setting-css-guard" />
                     <span>Escudo CSS anti-rotura en mensajes (.mes_text)</span>
                 </label>
+                <label class="lpg-check-row" for="lpg-setting-idle-power">
+                    <input type="checkbox" id="lpg-setting-idle-power" />
+                    <span>Modo reposo visual en inactividad/2º plano (pausa animaciones sin detener mensajes)</span>
+                </label>
+                <label class="lpg-check-row" for="lpg-setting-wake-lock">
+                    <input type="checkbox" id="lpg-setting-wake-lock" />
+                    <span>Mantener pantalla activa mientras el bot genera respuesta (WakeLock anti-corte)</span>
+                </label>
 
                 <div class="lpg-group-title">Motor Regex y Streaming (Global / Personaje / Preset)</div>
                 <label class="lpg-check-row" for="lpg-setting-regex-prefilter">
                     <input type="checkbox" id="lpg-setting-regex-prefilter" />
-                    <span>Acelerador automático de Regex (pre-filtro literal sin desactivar nada)</span>
+                    <span>Acelerador automático de Regex v2 (pre-filtro simple y multi-rama '|')</span>
                 </label>
                 <label class="lpg-check-row" for="lpg-setting-stream-lite">
                     <input type="checkbox" id="lpg-setting-stream-lite" />
@@ -2230,10 +2460,13 @@ function mountExtensionSettings() {
         ['#lpg-setting-defer-render', 'deferHiddenRender', () => {}],
         ['#lpg-setting-fast-toggle', 'fastToggle', () => syncSortableMode()],
         ['#lpg-setting-cv', 'contentVisibilityEnabled', () => syncContentVisibility()],
+        ['#lpg-setting-dom-trim', 'domTrimEnabled', () => trimOldChatMessages()],
         ['#lpg-setting-gpu-lite', 'gpuLiteEnabled', () => syncGpuLite()],
         ['#lpg-setting-lazy-img', 'lazyImagesEnabled', (v) => { if (v) observeLazyContainers(); }],
         ['#lpg-setting-collapse-reasoning', 'autoCollapseReasoning', (v) => { if (v) collapseOldReasoningBlocks(); }],
         ['#lpg-setting-css-guard', 'cssGuardEnabled', () => syncChatCssGuard()],
+        ['#lpg-setting-idle-power', 'idlePowerSaveEnabled', () => { syncIdlePowerState(); resetIdleTimer(); }],
+        ['#lpg-setting-wake-lock', 'keepAwakeOnGenerate', (v) => { if (!v) releaseGenerationWakeLock(); }],
         ['#lpg-setting-regex-prefilter', 'regexPrefilterEnabled', () => { patchRegexProvider(); refreshRegexStatsUI(); }],
         ['#lpg-setting-stream-lite', 'streamLiteEnabled', () => { syncHeavyStreamRegexCache(); refreshRegexStatsUI(); }],
     ];
@@ -2284,8 +2517,8 @@ function registerSillyTavernEvents() {
             flushPendingSettingsSave(true);
             isActivelyStreaming = false;
             streamDeferredHit = false;
-            lastLowerSrc = '';
-            lastLowerVal = '';
+            lowerCacheRing.length = 0;
+            lowerCacheCursor = 0;
             refresh();
             scheduleChatMaintenance();
         });
@@ -2323,11 +2556,13 @@ function registerSillyTavernEvents() {
                     streamDeferredHit = false;
                     flushPendingSettingsSave(true);
                     syncHeavyStreamRegexCache();
+                    acquireGenerationWakeLock();
                 } else if (evt === 'MESSAGE_SENT') {
                     flushPendingSettingsSave(true);
                 } else if (evt === 'MESSAGE_RECEIVED') {
                     finishStreamingPass(typeof arg1 === 'number' ? arg1 : Number(arg1));
                 } else if (evt === 'GENERATION_ENDED' || evt === 'GENERATION_STOPPED') {
+                    releaseGenerationWakeLock();
                     finishStreamingPass();
                 }
                 patchPromptManager();
@@ -2349,6 +2584,7 @@ jQuery(() => {
     syncContentVisibility();
     syncGpuLite();
     syncChatCssGuard();
+    setupIdleAndWakeLockManager();
     mountExtensionSettings();
     bindLifecycleSaveFlush();
     bindPanelInteractionTracker();
