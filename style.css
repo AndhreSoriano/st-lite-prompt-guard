@@ -1,0 +1,324 @@
+/* ==========================================================================
+ * Lite Prompt Guard (Mobile) v1.9.0 - Hoja de estilos única cacheable
+ * ========================================================================== */
+
+/* Ocultamiento puro por CSS: cero eliminación o movimiento de nodos */
+#completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-hidden {
+    display: none !important;
+}
+
+/* Barra compacta encima de #completion_prompt_manager */
+#lpg-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 6px 0 8px 0;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+#lpg-prompt-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 32px;
+    padding: 4px 8px;
+    font-size: 13px;
+    box-sizing: border-box;
+}
+
+#lpg-search-count {
+    flex: 0 0 auto;
+    font-size: 11px;
+    opacity: 0.78;
+    white-space: nowrap;
+}
+
+#lpg-toolbar .lpg-tool-btn {
+    flex: 0 0 auto;
+    height: 30px;
+    min-width: 26px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 28px;
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+#lpg-search-clear.lpg-empty {
+    display: none;
+}
+
+#lpg-only-active.lpg-active,
+#lpg-reorder-mode.lpg-active {
+    border-color: rgba(76, 175, 80, 0.8);
+    background: rgba(76, 175, 80, 0.18);
+}
+
+/* Aislamiento de layout/paint y cero blur/transiciones pesadas en filas e iconos del Prompt Manager */
+#completion_prompt_manager #completion_prompt_manager_list > li.completion_prompt_manager_prompt:not(.ui-sortable-helper) {
+    contain: layout style paint;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list li.completion_prompt_manager_prompt span span span,
+#completion_prompt_manager .completion_prompt_manager_header_advanced span {
+    filter: none !important;
+    transition: none !important;
+}
+
+#completion_prompt_manager,
+#completion_prompt_manager .prompt-manager-toggle-action,
+#completion_prompt_manager .prompt-manager-edit-action,
+#completion_prompt_manager .prompt-manager-detach-action,
+#completion_prompt_manager .prompt-manager-inspect-action,
+#completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list li.completion_prompt_manager_prompt .prompt_manager_prompt_controls .prompt-manager-toggle-action {
+    min-width: 24px;
+    min-height: 24px;
+    align-items: center;
+    justify-content: center;
+}
+
+#lpg-toolbar.lpg-no-sections .lpg-sec-btn {
+    display: none;
+}
+
+/* Cabeceras de sección de Nemo (===, ---, ═══, ━, ⭐─) sin reconstruir el <li> */
+#completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section {
+    background: var(--SmartThemeBlurTintColor, rgba(255, 255, 255, 0.06));
+    border-left: 3px solid var(--SmartThemeQuoteColor, #7aa2f7);
+    border-radius: 4px;
+    margin-top: 6px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section .completion_prompt_manager_prompt_name::before {
+    content: '\25B8 ';
+    display: inline-block;
+    opacity: 0.85;
+    margin-right: 3px;
+}
+
+#completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section.lpg-open .completion_prompt_manager_prompt_name::before {
+    content: '\25BE ';
+}
+
+#completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section[data-lpg-badge]::after {
+    content: attr(data-lpg-badge);
+    font-size: 10px;
+    font-weight: 600;
+    opacity: 0.78;
+    padding: 1px 5px;
+    border-radius: 9px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
+    margin-left: 6px;
+    align-self: center;
+    white-space: nowrap;
+}
+
+/* Subcabeceras <Core: ...> */
+#completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-subheader {
+    opacity: 0.88;
+    font-size: 0.92em;
+    border-left: 2px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.25));
+    margin-top: 4px;
+}
+
+/* Panel de ajustes en Extensiones */
+#lpg-settings-panel .lpg-group-title {
+    font-size: 12px;
+    font-weight: 700;
+    opacity: 0.85;
+    margin: 10px 0 6px 0;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+#lpg-settings-panel .lpg-check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    cursor: pointer;
+}
+
+#lpg-regex-stats {
+    font-size: 12px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    margin-bottom: 8px;
+    background: var(--SmartThemeBlurTintColor, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+}
+
+#lpg-regex-stats.lpg-warn {
+    border-color: rgba(255, 152, 0, 0.7);
+    background: rgba(255, 152, 0, 0.12);
+}
+
+#lpg-settings-panel .lpg-btn-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+#lpg-settings-panel .lpg-action-btn {
+    width: 100%;
+    text-align: center;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+/* Compactación de mensajes antiguos (>25) para ahorrar RAM y layout en chats largos */
+#chat > .mes.lpg-old-mes {
+    content-visibility: auto !important;
+    contain: layout style paint !important;
+    contain-intrinsic-size: auto 160px !important;
+}
+
+#chat > .mes.lpg-old-mes * {
+    animation: none !important;
+    filter: none !important;
+    will-change: auto !important;
+}
+
+/* Modo reposo visual: pausa animaciones CSS sin tocar red, fetch ni generación en curso */
+html.lpg-idle *,
+html.lpg-tab-hidden * {
+    animation-play-state: paused !important;
+}
+
+/* ==========================================================================
+ * Hojas conmutables por clase en <html> (sin crear/borrar nodos <style>)
+ * ========================================================================== */
+
+/* 1. Virtualización nativa CSS global (html.lpg-cv) */
+html.lpg-cv #chat > .mes {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 220px;
+}
+
+html.lpg-cv #rm_print_characters_block .character_select,
+html.lpg-cv #rm_group_add_members .character_select {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 72px;
+}
+
+html.lpg-cv #world_popup_entries_list .world_entry {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 56px;
+}
+
+html.lpg-cv #user_avatar_block .avatar-container {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 90px;
+}
+
+html.lpg-cv #saved_regex_scripts .regex-script-label,
+html.lpg-cv #saved_scoped_scripts .regex-script-label,
+html.lpg-cv #saved_preset_scripts .regex-script-label {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 40px;
+}
+
+/* 2. Modo GPU Lite (html.lpg-gpu-lite) */
+html.lpg-gpu-lite #top-settings-holder,
+html.lpg-gpu-lite .drawer-content,
+html.lpg-gpu-lite #sheld,
+html.lpg-gpu-lite #form_sheld,
+html.lpg-gpu-lite #send_form,
+html.lpg-gpu-lite .mes,
+html.lpg-gpu-lite .popup,
+html.lpg-gpu-lite .shadow_popup,
+html.lpg-gpu-lite .dialogue_popup,
+html.lpg-gpu-lite .inline-drawer-content,
+html.lpg-gpu-lite .character_select,
+html.lpg-gpu-lite .world_entry,
+html.lpg-gpu-lite .avatar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+    transition: none !important;
+}
+
+html.lpg-gpu-lite .drawer-content,
+html.lpg-gpu-lite .mes {
+    text-shadow: none !important;
+}
+
+/* Pausa animaciones continuas en mensajes anteriores al último para ahorrar GPU/batería */
+html.lpg-gpu-lite #chat > .mes:not(:last-child) .mes_text *,
+html.lpg-gpu-lite #chat > .mes:not(:last-child) .mes_text *::before,
+html.lpg-gpu-lite #chat > .mes:not(:last-child) .mes_text *::after {
+    animation: none !important;
+    transition: none !important;
+}
+
+/* 3. Escudo CSS anti-rotura en .mes_text (html.lpg-css-guard) */
+html.lpg-css-guard .mes_text {
+    position: relative !important;
+    overflow: hidden !important;
+    isolation: isolate !important;
+    max-width: 100% !important;
+    overflow-wrap: break-word !important;
+    word-break: break-word !important;
+}
+
+html.lpg-css-guard .mes_text * {
+    position: static !important;
+    max-width: 100% !important;
+    overflow-wrap: break-word !important;
+    word-wrap: break-word !important;
+    box-sizing: border-box !important;
+    z-index: auto !important;
+}
+
+html.lpg-css-guard .mes_text [style*="transform"] {
+    transform: none !important;
+}
+
+html.lpg-css-guard .mes_text [style*="top:"],
+html.lpg-css-guard .mes_text [style*="left:"],
+html.lpg-css-guard .mes_text [style*="right:"],
+html.lpg-css-guard .mes_text [style*="bottom:"],
+html.lpg-css-guard .mes_text [style*="inset"] {
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    bottom: auto !important;
+    inset: auto !important;
+}
+
+html.lpg-css-guard .mes_text [style*="margin"][style*="-"] {
+    margin: 0 !important;
+}
+
+html.lpg-css-guard .mes_text img,
+html.lpg-css-guard .mes_text video,
+html.lpg-css-guard .mes_text iframe,
+html.lpg-css-guard .mes_text svg {
+    max-width: 100% !important;
+    height: auto !important;
+}
+
+html.lpg-css-guard .mes_text pre,
+html.lpg-css-guard .mes_text code {
+    max-width: 100% !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+}
+
+html.lpg-css-guard .mes_text table {
+    display: block !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
+}
