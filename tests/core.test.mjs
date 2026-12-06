@@ -1,14 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SECTION_DIVIDER_REGEX, SUBHEADER_REGEX } from '../src/constants.js';
+import {
+    DEFAULT_SETTINGS,
+    SECTION_DIVIDER_REGEX,
+    SUBHEADER_REGEX,
+} from '../src/constants.js';
 import {
     createLowerCache,
+    createLruCache,
     extractRequiredLiterals,
     isHeavyDisplayRegex,
     unwrapOuterGroup,
 } from '../src/regex-utils.js';
 import { findPromptTitleElement } from '../src/prompt-manager.js';
+
+test('DEFAULT_SETTINGS: incluye las 17 claves booleanas esperadas', () => {
+    const expectedKeys = [
+        'sectionsEnabled',
+        'startCollapsed',
+        'deferHiddenRender',
+        'fastToggle',
+        'contentVisibilityEnabled',
+        'gpuLiteEnabled',
+        'lazyImagesEnabled',
+        'autoCollapseReasoning',
+        'cssGuardEnabled',
+        'regexPrefilterEnabled',
+        'streamLiteEnabled',
+        'domTrimEnabled',
+        'idlePowerSaveEnabled',
+        'keepAwakeOnGenerate',
+        'domDehydrationEnabled',
+        'regexResultCacheEnabled',
+        'profilerEnabled',
+    ];
+    assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), expectedKeys.sort());
+    for (const key of expectedKeys) {
+        assert.equal(typeof DEFAULT_SETTINGS[key], 'boolean');
+    }
+});
 
 test('extractRequiredLiterals: extrae literal de patrón simple e ignora cuantificadores opcionales', () => {
     const res = extractRequiredLiterals('(?:foo)?<mental_state>[\\s\\S]*?</mental_state>');
@@ -46,7 +77,6 @@ test('isHeavyDisplayRegex: detecta visuales pesados y protege promptOnly y core 
     assert.equal(isHeavyDisplayRegex({ scriptName: 'Custom Card', markdownOnly: true, replaceString: '<style>.x{}</style>' }), true);
     assert.equal(isHeavyDisplayRegex({ scriptName: 'Long Display', placement: [0], findRegex: 'a'.repeat(1200) }), true);
 
-    // Protegidos
     assert.equal(isHeavyDisplayRegex({ scriptName: 'Mental Projection', promptOnly: true, markdownOnly: true }), false);
     assert.equal(isHeavyDisplayRegex({ scriptName: 'Nemo Runtime Core', markdownOnly: true, findRegex: 'a'.repeat(1500) }), false);
     assert.equal(isHeavyDisplayRegex({ scriptName: 'Nemo Story Parser', markdownOnly: true, findRegex: 'a'.repeat(1500) }), false);
@@ -61,6 +91,21 @@ test('createLowerCache: cachea y rota en ring buffer de tamaño fijo', () => {
     assert.equal(cache.get('GhI'), 'ghi');
     cache.clear();
     assert.equal(cache.get('XyZ'), 'xyz');
+});
+
+test('createLruCache: promueve entradas usadas recientemente, expulsa la más antigua y lleva stats', () => {
+    const lru = createLruCache(2);
+    assert.equal(lru.get('k1'), undefined);
+    lru.set('k1', 'v1');
+    lru.set('k2', 'v2');
+    assert.equal(lru.get('k1'), 'v1'); // Promueve k1; ahora k2 es la más antigua
+    lru.set('k3', 'v3');               // Debe expulsar k2
+    assert.equal(lru.get('k2'), undefined);
+    assert.equal(lru.get('k1'), 'v1');
+    assert.equal(lru.get('k3'), 'v3');
+    assert.deepEqual(lru.getStats(), { size: 2, hits: 3, misses: 2 });
+    lru.clear();
+    assert.equal(lru.getStats().size, 0);
 });
 
 test('SECTION_DIVIDER_REGEX y SUBHEADER_REGEX: identifican divisores universales y subcabeceras', () => {

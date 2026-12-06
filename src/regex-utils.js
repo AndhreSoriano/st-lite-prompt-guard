@@ -3,6 +3,7 @@ import {
     HEAVY_HTML_OUTPUT_REGEX,
     HEAVY_NEMO_REGEX_PATTERN,
     LOWER_CACHE_SIZE,
+    REGEX_RESULT_CACHE_SIZE,
 } from './constants.js';
 
 /**
@@ -285,6 +286,46 @@ export function createLowerCache(size = LOWER_CACHE_SIZE) {
         clear() {
             ring.length = 0;
             cursor = 0;
+        },
+    };
+}
+
+/**
+ * Crea una caché LRU basada en Map para resultados de Regex (ideal para swipes repetidos).
+ * @param {number} maxSize
+ */
+export function createLruCache(maxSize = REGEX_RESULT_CACHE_SIZE) {
+    const map = new Map();
+    let hits = 0;
+    let misses = 0;
+
+    return {
+        get(key) {
+            if (!map.has(key)) {
+                misses++;
+                return undefined;
+            }
+            const val = map.get(key);
+            map.delete(key);
+            map.set(key, val);
+            hits++;
+            return val;
+        },
+        set(key, val) {
+            if (maxSize <= 0) return;
+            if (map.has(key)) {
+                map.delete(key);
+            } else if (map.size >= maxSize) {
+                const oldestKey = map.keys().next().value;
+                map.delete(oldestKey);
+            }
+            map.set(key, val);
+        },
+        clear() {
+            map.clear();
+        },
+        getStats() {
+            return { size: map.size, hits, misses };
         },
     };
 }

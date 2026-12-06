@@ -19,6 +19,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     domTrimEnabled: true,
     idlePowerSaveEnabled: true,
     keepAwakeOnGenerate: true,
+    domDehydrationEnabled: true,
+    regexResultCacheEnabled: true,
+    profilerEnabled: false,
 });
 
 export const SEARCH_DEBOUNCE_MS = 120;
@@ -27,7 +30,12 @@ export const SMART_SAVE_IDLE_MS = 3500;
 export const SMART_SAVE_MAX_WAIT_MS = 15000;
 export const IDLE_TIMEOUT_MS = 12000;
 export const OLD_MESSAGE_KEEP_COUNT = 25;
+export const DEHYDRATE_KEEP_RECENT = 30;
+export const DEHYDRATE_MIN_HTML_LEN = 600;
+export const DEHYDRATE_MIN_CHILDREN = 3;
 export const LOWER_CACHE_SIZE = 4;
+export const REGEX_RESULT_CACHE_SIZE = 120;
+export const REGEX_RESULT_CACHE_MAX_LEN = 65536;
 
 export const SECTION_DIVIDER_REGEX = /^(?:={2,}|-{3,}|\*{3,}|_{3,}|═{2,}|━+|─{3,}|[~～]{3,}|[┌┏╔][─━═]+|(?:[⭐★☆✦✧◈◆❖▶▸•§]|[\u{1F300}-\u{1FAFF}])\s*[─━═=-]{2,})/u;
 export const SUBHEADER_REGEX = /^<[^>]+>$/;

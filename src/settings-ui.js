@@ -1,5 +1,6 @@
 /**
- * Monta el panel de ajustes en Extensiones con los toggles de rendimiento global de SillyTavern.
+ * Monta el panel de ajustes en Extensiones con los toggles de rendimiento global de SillyTavern
+ * y el monitor de diagnóstico en vivo (RAM/DOM + Top 3 Regex lentos).
  */
 export function mountExtensionSettings({
     getSettings,
@@ -46,11 +47,15 @@ export function mountExtensionSettings({
                 <div class="lpg-group-title">Chat, UI y rendimiento móvil (Global)</div>
                 <label class="lpg-check-row" for="lpg-setting-cv">
                     <input type="checkbox" id="lpg-setting-cv" />
-                    <span>Virtualización CSS global (chat, personajes, lorebooks, personas y listas regex)</span>
+                    <span>Virtualización CSS global (chat, personajes, lorebooks, Prompt Manager y regex)</span>
                 </label>
                 <label class="lpg-check-row" for="lpg-setting-dom-trim">
                     <input type="checkbox" id="lpg-setting-dom-trim" />
-                    <span>Compactar mensajes antiguos (&gt;25) para ahorrar RAM y GPU en chats largos</span>
+                    <span>Compactar mensajes antiguos (&gt;25) con contención CSS</span>
+                </label>
+                <label class="lpg-check-row" for="lpg-setting-dom-dehydrate">
+                    <input type="checkbox" id="lpg-setting-dom-dehydrate" />
+                    <span>Deshidratar DOM de mensajes antiguos (&gt;30 fuera de pantalla, ahorra RAM)</span>
                 </label>
                 <label class="lpg-check-row" for="lpg-setting-gpu-lite">
                     <input type="checkbox" id="lpg-setting-gpu-lite" />
@@ -82,6 +87,10 @@ export function mountExtensionSettings({
                     <input type="checkbox" id="lpg-setting-regex-prefilter" />
                     <span>Acelerador automático de Regex v2 (pre-filtro simple, grupo externo y multi-rama '|')</span>
                 </label>
+                <label class="lpg-check-row" for="lpg-setting-regex-cache">
+                    <input type="checkbox" id="lpg-setting-regex-cache" />
+                    <span>Caché LRU de resultados Regex (swipes instantáneos)</span>
+                </label>
                 <label class="lpg-check-row" for="lpg-setting-stream-lite">
                     <input type="checkbox" id="lpg-setting-stream-lite" />
                     <span>Streaming ligero (pospone Regex visuales pesados hasta terminar el mensaje)</span>
@@ -98,17 +107,76 @@ export function mountExtensionSettings({
                         Restaurar Regex del preset actual
                     </button>
                 </div>
+
+                <div class="lpg-group-title">Diagnóstico de RAM y Regex lentos</div>
+                <label class="lpg-check-row" for="lpg-setting-profiler">
+                    <input type="checkbox" id="lpg-setting-profiler" />
+                    <span>Activar Profiler de Regex lentos (modo diagnóstico)</span>
+                </label>
+                <div id="lpg-perf-stats">Pulsa "Actualizar diagnóstico" para ver nodos DOM, RAM y Top 3 Regex.</div>
+                <div class="lpg-btn-stack">
+                    <button type="button" id="lpg-perf-refresh" class="menu_button lpg-action-btn">
+                        Actualizar diagnóstico
+                    </button>
+                    <button type="button" id="lpg-perf-reset-profiler" class="menu_button lpg-action-btn">
+                        Reiniciar profiler
+                    </button>
+                </div>
             </div>
         </div>
     `;
 
     container.appendChild(wrapper);
 
+    function refreshPerfStatsUI() {
+        const perfEl = document.getElementById('lpg-perf-stats');
+        if (!perfEl) return;
+
+        const snap = mobilePerf.getPerfSnapshot();
+        const cacheStats = regexGuard.getCacheStats();
+        const memPart = snap.heapUsedMB !== null
+            ? `${snap.heapUsedMB}/${snap.heapLimitMB} MB`
+            : 'N/D en este navegador';
+        const lines = [
+            `Chat: ${snap.chatMessages} msgs · ${snap.chatDomNodes} nodos DOM · Deshidratados: ${snap.dehydratedCount}`,
+            `Memoria JS: ${memPart} · Caché Regex: ${cacheStats.size} entradas (${cacheStats.hits} hits)`,
+        ];
+
+        if (getSettings().profilerEnabled) {
+            const top = regexGuard.getTopSlowRegexes(3);
+            if (top.length === 0) {
+                lines.push('Profiler: activo (envía o formatea un mensaje para medir).');
+            } else {
+                lines.push('Top 3 Regex más lentos:');
+                for (let i = 0; i < top.length; i++) {
+                    const r = top[i];
+                    lines.push(`${i + 1}. ${r.name}: ${r.totalMs.toFixed(1)} ms (${r.calls}x, máx ${r.maxMs.toFixed(1)} ms)`);
+                }
+            }
+        } else {
+            lines.push('Profiler: desactivado (actívalo arriba solo cuando quieras medir).');
+        }
+
+        perfEl.textContent = lines.join('\n');
+    }
+
     wrapper.querySelector('#lpg-regex-disable-heavy')?.addEventListener('click', () => regexGuard.disableHeavyPresetRegexes());
     wrapper.querySelector('#lpg-regex-disallow-all')?.addEventListener('click', () => regexGuard.disallowAllPresetRegexes());
     wrapper.querySelector('#lpg-regex-restore-all')?.addEventListener('click', () => regexGuard.restoreAllPresetRegexes());
-    wrapper.querySelector('.inline-drawer-toggle')?.addEventListener('click', () => regexGuard.refreshRegexStatsUI());
+    wrapper.querySelector('#lpg-perf-refresh')?.addEventListener('click', () => {
+        regexGuard.refreshRegexStatsUI();
+        refreshPerfStatsUI();
+    });
+    wrapper.querySelector('#lpg-perf-reset-profiler')?.addEventListener('click', () => {
+        regexGuard.resetProfiler();
+        refreshPerfStatsUI();
+    });
+    wrapper.querySelector('.inline-drawer-toggle')?.addEventListener('click', () => {
+        regexGuard.refreshRegexStatsUI();
+        refreshPerfStatsUI();
+    });
     regexGuard.refreshRegexStatsUI();
+    refreshPerfStatsUI();
 
     const bindings = [
         ['#lpg-setting-sections', 'sectionsEnabled', () => { pmController.invalidatePmIndex(); pmController.scheduleVisibilityUpdate(); }],
@@ -117,6 +185,7 @@ export function mountExtensionSettings({
         ['#lpg-setting-fast-toggle', 'fastToggle', () => pmController.syncSortableMode()],
         ['#lpg-setting-cv', 'contentVisibilityEnabled', () => syncStyleClasses()],
         ['#lpg-setting-dom-trim', 'domTrimEnabled', () => mobilePerf.trimOldChatMessages()],
+        ['#lpg-setting-dom-dehydrate', 'domDehydrationEnabled', () => mobilePerf.scheduleChatMaintenance()],
         ['#lpg-setting-gpu-lite', 'gpuLiteEnabled', () => syncStyleClasses()],
         ['#lpg-setting-lazy-img', 'lazyImagesEnabled', (v) => { if (v) mobilePerf.observeLazyContainers(); }],
         ['#lpg-setting-collapse-reasoning', 'autoCollapseReasoning', (v) => { if (v) mobilePerf.collapseOldReasoningBlocks(); }],
@@ -124,7 +193,9 @@ export function mountExtensionSettings({
         ['#lpg-setting-idle-power', 'idlePowerSaveEnabled', () => { mobilePerf.syncIdlePowerState(); mobilePerf.resetIdleTimer(); }],
         ['#lpg-setting-wake-lock', 'keepAwakeOnGenerate', (v) => { if (!v) mobilePerf.releaseGenerationWakeLock(); }],
         ['#lpg-setting-regex-prefilter', 'regexPrefilterEnabled', () => { regexGuard.patchRegexProvider(); regexGuard.refreshRegexStatsUI(); }],
+        ['#lpg-setting-regex-cache', 'regexResultCacheEnabled', (v) => { if (!v) regexGuard.clearCaches(); regexGuard.refreshRegexStatsUI(); refreshPerfStatsUI(); }],
         ['#lpg-setting-stream-lite', 'streamLiteEnabled', () => { regexGuard.syncHeavyStreamRegexCache(); regexGuard.refreshRegexStatsUI(); }],
+        ['#lpg-setting-profiler', 'profilerEnabled', () => refreshPerfStatsUI()],
     ];
 
     for (const [selector, key, onChange] of bindings) {

@@ -1,5 +1,5 @@
 /* ==========================================================================
- * Lite Prompt Guard (Mobile) v1.9.0 - Hoja de estilos única cacheable
+ * Lite Prompt Guard (Mobile) v2.0.0 - Hoja de estilos única cacheable
  * ========================================================================== */
 
 /* Ocultamiento puro por CSS: cero eliminación o movimiento de nodos */
@@ -149,13 +149,20 @@
     cursor: pointer;
 }
 
-#lpg-regex-stats {
+#lpg-regex-stats,
+#lpg-perf-stats {
     font-size: 12px;
     padding: 6px 8px;
     border-radius: 5px;
     margin-bottom: 8px;
     background: var(--SmartThemeBlurTintColor, rgba(255, 255, 255, 0.05));
     border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+}
+
+#lpg-perf-stats {
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-line;
 }
 
 #lpg-regex-stats.lpg-warn {
@@ -189,6 +196,11 @@
     animation: none !important;
     filter: none !important;
     will-change: auto !important;
+}
+
+/* Mensajes antiguos deshidratados temporalmente fuera de pantalla */
+#chat > .mes.lpg-dehydrated .mes_text {
+    pointer-events: none;
 }
 
 /* Modo reposo visual: pausa animaciones CSS sin tocar red, fetch ni generación en curso */
@@ -228,6 +240,11 @@ html.lpg-cv #saved_scoped_scripts .regex-script-label,
 html.lpg-cv #saved_preset_scripts .regex-script-label {
     content-visibility: auto;
     contain-intrinsic-size: auto 40px;
+}
+
+html.lpg-cv #completion_prompt_manager_list > li.completion_prompt_manager_prompt:not(.lpg-hidden):not(.ui-sortable-helper) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 34px;
 }
 
 /* 2. Modo GPU Lite (html.lpg-gpu-lite) */

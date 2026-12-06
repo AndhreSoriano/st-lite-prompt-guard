@@ -1,11 +1,13 @@
+import { REGEX_RESULT_CACHE_MAX_LEN, REGEX_RESULT_CACHE_SIZE } from './constants.js';
 import {
     createLowerCache,
+    createLruCache,
     extractRequiredLiterals,
     isHeavyDisplayRegex,
 } from './regex-utils.js';
 
 /**
- * Crea el controlador de RegexProvider y Streaming Ligero.
+ * Crea el controlador de RegexProvider, caché LRU para swipes, profiler y Streaming Ligero.
  */
 export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChatMaintenance }) {
     const patchedRegexProviders = new WeakSet();
@@ -13,20 +15,26 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
     const requiredLiteralCache = new Map();
     const heavyStreamRegexSources = new Set();
     const promptOnlyRegexSources = new Set();
+    const regexNameMap = new Map();
+    const profileMap = new Map();
     const lowerCache = createLowerCache();
+    const resultCache = createLruCache(REGEX_RESULT_CACHE_SIZE);
 
+    let nextRegexId = 0;
     let regexSkippedCount = 0;
     let streamSkippedCount = 0;
     let isActivelyStreaming = false;
     let streamDeferredHit = false;
+    let lastScriptSignature = '';
 
     /**
-     * Actualiza en memoria el conjunto de Regex visuales pesados activos (Global, Personaje y Preset)
-     * para posponerlos durante streaming sin afectar scripts promptOnly ni runtime.
+     * Actualiza en memoria los conjuntos de Regex activos (Global, Personaje y Preset)
+     * e invalida la caché de resultados si cambió el conjunto de scripts activos.
      */
     async function syncHeavyStreamRegexCache() {
         heavyStreamRegexSources.clear();
         promptOnlyRegexSources.clear();
+        regexNameMap.clear();
         const engine = await getRegexEngine();
         if (!engine) return;
 
@@ -40,14 +48,22 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
             }
         }
 
+        let signature = '';
         for (let i = 0; i < activeScripts.length; i++) {
             const script = activeScripts[i];
             if (!script || script.disabled || !script.findRegex) continue;
+            signature += `${script.findRegex}\0${script.replaceString || ''}\n`;
+            regexNameMap.set(script.findRegex, String(script.scriptName || '(sin nombre)'));
             if (script.promptOnly) {
                 promptOnlyRegexSources.add(script.findRegex);
             } else if (isHeavyDisplayRegex(script)) {
                 heavyStreamRegexSources.add(script.findRegex);
             }
+        }
+
+        if (signature !== lastScriptSignature) {
+            lastScriptSignature = signature;
+            resultCache.clear();
         }
     }
 
@@ -83,8 +99,28 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
         onChatMaintenance?.();
     }
 
+    function recordRegexProfile(regexString, elapsedMs) {
+        let rec = profileMap.get(regexString);
+        if (!rec) {
+            rec = {
+                name: regexNameMap.get(regexString) || `${regexString.slice(0, 32)}…`,
+                totalMs: 0,
+                maxMs: 0,
+                calls: 0,
+            };
+            profileMap.set(regexString, rec);
+        } else {
+            const knownName = regexNameMap.get(regexString);
+            if (knownName) rec.name = knownName;
+        }
+        rec.totalMs += elapsedMs;
+        if (elapsedMs > rec.maxMs) rec.maxMs = elapsedMs;
+        rec.calls++;
+    }
+
     /**
-     * Envuelve RegexProvider.instance.get() para añadir Streaming Guard y Pre-filtro literal v2.
+     * Envuelve RegexProvider.instance.get() para añadir Streaming Guard, Pre-filtro literal v2,
+     * caché LRU de resultados y profiler opcional.
      */
     async function patchRegexProvider() {
         const engine = await getRegexEngine();
@@ -109,6 +145,7 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
                 return regex;
             }
 
+            const regexId = ++nextRegexId;
             let spec;
             if (requiredLiteralCache.has(regexString)) {
                 spec = requiredLiteralCache.get(regexString);
@@ -133,40 +170,69 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
                 configurable: true,
                 writable: true,
                 value(target, replaceValue) {
-                    if (typeof target === 'string') {
-                        const settings = getSettings();
-                        if (isActivelyStreaming && settings.streamLiteEnabled && this.__lpgHeavyStream) {
-                            streamDeferredHit = true;
-                            streamSkippedCount++;
+                    if (typeof target !== 'string') {
+                        return nativeReplace.call(this, target, replaceValue);
+                    }
+
+                    const settings = getSettings();
+
+                    if (isActivelyStreaming && settings.streamLiteEnabled && this.__lpgHeavyStream) {
+                        streamDeferredHit = true;
+                        streamSkippedCount++;
+                        return target;
+                    }
+
+                    if (hasSpec && settings.regexPrefilterEnabled) {
+                        if (target.length < minLen) {
+                            regexSkippedCount++;
                             return target;
                         }
-                        if (hasSpec && settings.regexPrefilterEnabled) {
-                            if (target.length < minLen) {
+                        const hay = icase ? lowerCache.get(target) : target;
+                        if (isSingle) {
+                            if (!hay.includes(singleLit)) {
                                 regexSkippedCount++;
                                 return target;
                             }
-                            const hay = icase ? lowerCache.get(target) : target;
-                            if (isSingle) {
-                                if (!hay.includes(singleLit)) {
-                                    regexSkippedCount++;
-                                    return target;
+                        } else {
+                            let foundAny = false;
+                            for (let i = 0; i < matchLiterals.length; i++) {
+                                if (hay.includes(matchLiterals[i])) {
+                                    foundAny = true;
+                                    break;
                                 }
-                            } else {
-                                let foundAny = false;
-                                for (let i = 0; i < matchLiterals.length; i++) {
-                                    if (hay.includes(matchLiterals[i])) {
-                                        foundAny = true;
-                                        break;
-                                    }
-                                }
-                                if (!foundAny) {
-                                    regexSkippedCount++;
-                                    return target;
-                                }
+                            }
+                            if (!foundAny) {
+                                regexSkippedCount++;
+                                return target;
                             }
                         }
                     }
-                    return nativeReplace.call(this, target, replaceValue);
+
+                    const canCache = settings.regexResultCacheEnabled
+                        && typeof replaceValue === 'string'
+                        && target.length <= REGEX_RESULT_CACHE_MAX_LEN;
+                    let cacheKey = null;
+                    if (canCache) {
+                        cacheKey = `${regexId}\0${replaceValue}\0${target}`;
+                        const cached = resultCache.get(cacheKey);
+                        if (cached !== undefined) {
+                            return cached;
+                        }
+                    }
+
+                    let out;
+                    if (settings.profilerEnabled) {
+                        const t0 = performance.now();
+                        out = nativeReplace.call(this, target, replaceValue);
+                        recordRegexProfile(regexString, performance.now() - t0);
+                    } else {
+                        out = nativeReplace.call(this, target, replaceValue);
+                    }
+
+                    if (canCache && typeof out === 'string') {
+                        resultCache.set(cacheKey, out);
+                    }
+                    return out;
                 },
             });
 
@@ -232,6 +298,7 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
         const extras = [];
         if (settings.regexPrefilterEnabled) extras.push(`Saltos rápidos: ${regexSkippedCount}`);
         if (settings.streamLiteEnabled) extras.push(`En streaming: ${streamSkippedCount}`);
+        if (settings.regexResultCacheEnabled) extras.push(`Cache hits: ${resultCache.getStats().hits}`);
         const extraSuffix = extras.length ? ` · ${extras.join(' · ')}` : '';
         const presetLabel = presetName
             ? (presetAllowed ? `Preset "${presetName}": ${presetActive}/${presetAll.length}` : `Preset "${presetName}": PAUSADOS`)
@@ -263,6 +330,7 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
             await engine.saveScriptsByType(updated, engine.SCRIPT_TYPES.PRESET);
         }
 
+        resultCache.clear();
         await refreshRegexStatsUI();
         window.toastr?.success(
             disabledNow > 0
@@ -281,6 +349,7 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
         if (!apiId || !presetName) return;
 
         engine.disallowPresetScripts(apiId, presetName);
+        resultCache.clear();
         await refreshRegexStatsUI();
         window.toastr?.info(`Regex del preset "${presetName}" pausados.`, 'Lite Prompt Guard');
     }
@@ -310,6 +379,7 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
             }
         }
 
+        resultCache.clear();
         await refreshRegexStatsUI();
         window.toastr?.info(`Regex del preset "${presetName}" restaurados.`, 'Lite Prompt Guard');
     }
@@ -323,8 +393,23 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
         streamDeferredHit = false;
     }
 
-    function clearLowerCache() {
+    function clearCaches() {
         lowerCache.clear();
+        resultCache.clear();
+    }
+
+    function getCacheStats() {
+        return resultCache.getStats();
+    }
+
+    function getTopSlowRegexes(limit = 3) {
+        return Array.from(profileMap.values())
+            .sort((a, b) => b.totalMs - a.totalMs)
+            .slice(0, limit);
+    }
+
+    function resetProfiler() {
+        profileMap.clear();
     }
 
     return {
@@ -337,6 +422,10 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
         restoreAllPresetRegexes,
         markStreamingActive,
         resetStreamingState,
-        clearLowerCache,
+        clearCaches,
+        getCacheStats,
+        getTopSlowRegexes,
+        resetProfiler,
+        isStreaming: () => isActivelyStreaming,
     };
 }

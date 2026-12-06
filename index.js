@@ -1,5 +1,5 @@
 /**
- * Lite Prompt Guard (Mobile) v1.9.0
+ * Lite Prompt Guard (Mobile) v2.0.0
  *
  * Orquestador principal de SillyTavern (Termux / Android / Brave).
  * Centraliza los imports de SillyTavern, enlaza eventos y coordina los módulos de src/.
@@ -36,9 +36,13 @@ async function getRegexEngine() {
 
 const { getSettings, syncStyleClasses } = createSettingsManager(extension_settings);
 const smartSave = createSmartSaver({ saveSettingsImmediate });
-const mobilePerf = createMobilePerf({ getSettings });
+let regexGuard = null;
+const mobilePerf = createMobilePerf({
+    getSettings,
+    isStreaming: () => Boolean(regexGuard?.isStreaming()),
+});
 const pmController = createPromptManagerController({ promptManager, getSettings, smartSave });
-const regexGuard = createRegexGuard({
+regexGuard = createRegexGuard({
     getRegexEngine,
     getSettings,
     stScript,
@@ -59,6 +63,7 @@ function registerSillyTavernEvents() {
 
     const resetPresetSections = () => {
         pmController.resetPresetState();
+        regexGuard.clearCaches();
         refresh();
     };
 
@@ -67,7 +72,7 @@ function registerSillyTavernEvents() {
         eventSource.on(event_types.CHAT_CHANGED, () => {
             smartSave.flushPendingSettingsSave();
             regexGuard.resetStreamingState();
-            regexGuard.clearLowerCache();
+            regexGuard.clearCaches();
             refresh();
             mobilePerf.onChatChanged();
         });
@@ -94,6 +99,7 @@ function registerSillyTavernEvents() {
     if (event_types?.CHARACTER_MESSAGE_RENDERED) {
         eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, (mesId) => {
             regexGuard.finishStreamingPass(typeof mesId === 'number' ? mesId : Number(mesId));
+            mobilePerf.onMessageMutated(mesId);
         });
     }
 
@@ -109,6 +115,9 @@ function registerSillyTavernEvents() {
                     smartSave.flushPendingSettingsSave();
                 } else if (evt === 'MESSAGE_RECEIVED') {
                     regexGuard.finishStreamingPass(typeof arg1 === 'number' ? arg1 : Number(arg1));
+                    mobilePerf.onMessageMutated(arg1);
+                } else if (evt === 'MESSAGE_EDITED') {
+                    mobilePerf.onMessageMutated(arg1);
                 } else if (evt === 'GENERATION_ENDED' || evt === 'GENERATION_STOPPED') {
                     mobilePerf.onGenerationEnded();
                     regexGuard.finishStreamingPass();
@@ -119,7 +128,11 @@ function registerSillyTavernEvents() {
         }
     }
 
-    for (const evt of ['MESSAGE_RECEIVED', 'MESSAGE_SENT', 'MESSAGE_DELETED', 'MESSAGE_SWIPED']) {
+    if (event_types?.MESSAGE_SWIPED) {
+        eventSource.on(event_types.MESSAGE_SWIPED, (mesId) => mobilePerf.onMessageMutated(mesId));
+    }
+
+    for (const evt of ['MESSAGE_RECEIVED', 'MESSAGE_SENT', 'MESSAGE_DELETED']) {
         if (event_types?.[evt]) {
             eventSource.on(event_types[evt], () => mobilePerf.scheduleChatMaintenance());
         }
