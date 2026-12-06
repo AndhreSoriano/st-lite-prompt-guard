@@ -1,5 +1,5 @@
 /**
- * Lite Prompt Guard (Mobile) v1.8.0
+ * Lite Prompt Guard (Mobile) v1.8.1
  *
  * Optimizador ultraligero global para SillyTavern en Termux / Android / Brave (cualquier preset):
  * 1. Prompt Manager (cualquier preset): cero reconstrucción del DOM, toggle O(1) (<0.1 ms),
@@ -66,6 +66,7 @@ const patchedRegexProviders = new WeakSet();
 const patchedRegexes = new WeakSet();
 const requiredLiteralCache = new Map();
 const heavyStreamRegexSources = new Set();
+const promptOnlyRegexSources = new Set();
 
 /** Secciones actualmente expandidas en memoria (sobreviven a re-renders nativos). */
 const openSections = new Set();
@@ -88,6 +89,7 @@ let forceFullRender = false;
 let regexSkippedCount = 0;
 let streamSkippedCount = 0;
 let isActivelyStreaming = false;
+let isGenerationActive = false;
 let streamDeferredHit = false;
 const lowerCacheRing = [];
 let lowerCacheCursor = 0;
@@ -95,6 +97,7 @@ let lowerCacheCursor = 0;
 let pendingSettingsSave = false;
 let smartSaveTimer = null;
 let smartSaveIdleId = null;
+let smartSaveIdleIsTimeout = false;
 let smartSaveFirstQueuedAt = 0;
 
 let searchDebounceTimer = null;
@@ -255,14 +258,14 @@ function injectBaseStyles() {
         }
 
         #completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section .completion_prompt_manager_prompt_name::before {
-            content: '▸ ';
+            content: '\\25B8 ';
             display: inline-block;
             opacity: 0.85;
             margin-right: 3px;
         }
 
         #completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section.lpg-open .completion_prompt_manager_prompt_name::before {
-            content: '▾ ';
+            content: '\\25BE ';
         }
 
         #completion_prompt_manager_list > .completion_prompt_manager_prompt.lpg-section[data-lpg-badge]::after {
@@ -517,28 +520,33 @@ function hasRenderedPromptItems() {
 }
 
 /**
- * Vuelca los cambios pendientes en settings.json si existe un guardado diferido.
- * @param {boolean} immediate
+ * Cancela cualquier callback de guardado diferido pendiente (idle o timeout).
  */
-function flushPendingSettingsSave(immediate = true) {
+function clearScheduledIdleSave() {
+    if (smartSaveIdleId === null) return;
+    if (smartSaveIdleIsTimeout) {
+        clearTimeout(smartSaveIdleId);
+    } else if (typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(smartSaveIdleId);
+    }
+    smartSaveIdleId = null;
+    smartSaveIdleIsTimeout = false;
+}
+
+/**
+ * Vuelca los cambios pendientes en settings.json si existe un guardado diferido.
+ */
+function flushPendingSettingsSave() {
     if (smartSaveTimer !== null) {
         clearTimeout(smartSaveTimer);
         smartSaveTimer = null;
     }
-    if (smartSaveIdleId !== null && typeof cancelIdleCallback === 'function') {
-        cancelIdleCallback(smartSaveIdleId);
-        smartSaveIdleId = null;
-    }
+    clearScheduledIdleSave();
     if (!pendingSettingsSave) return;
 
     pendingSettingsSave = false;
     smartSaveFirstQueuedAt = 0;
-
-    if (immediate) {
-        saveSettingsImmediate();
-    } else {
-        saveSettingsImmediate();
-    }
+    saveSettingsImmediate();
 }
 
 /**
@@ -556,23 +564,24 @@ function scheduleSmartSettingsSave() {
         clearTimeout(smartSaveTimer);
         smartSaveTimer = null;
     }
-    if (smartSaveIdleId !== null && typeof cancelIdleCallback === 'function') {
-        cancelIdleCallback(smartSaveIdleId);
-        smartSaveIdleId = null;
-    }
+    clearScheduledIdleSave();
 
     const elapsed = now - smartSaveFirstQueuedAt;
     const runIdleFlush = () => {
         if (!pendingSettingsSave) return;
         if (typeof requestIdleCallback === 'function') {
+            smartSaveIdleIsTimeout = false;
             smartSaveIdleId = requestIdleCallback(() => {
                 smartSaveIdleId = null;
-                flushPendingSettingsSave(false);
+                smartSaveIdleIsTimeout = false;
+                flushPendingSettingsSave();
             }, { timeout: 2000 });
         } else {
+            smartSaveIdleIsTimeout = true;
             smartSaveIdleId = setTimeout(() => {
                 smartSaveIdleId = null;
-                flushPendingSettingsSave(false);
+                smartSaveIdleIsTimeout = false;
+                flushPendingSettingsSave();
             }, 0);
         }
     };
@@ -1601,6 +1610,30 @@ function bindPromptManagerDelegatedClicks() {
 }
 
 /**
+ * Localiza el elemento de texto del nombre del prompt evitando tocar iconos FontAwesome (<span class="fa-...">).
+ * @param {Element} nameWrap
+ * @returns {Element | null}
+ */
+function findPromptTitleElement(nameWrap) {
+    if (!nameWrap) return null;
+    const isFontAwesomeIcon = (el) => /\bfa(?:-[\w-]+)?\b/.test(el.className || '');
+
+    const inspectEl = nameWrap.querySelector('.prompt-manager-inspect-action');
+    if (inspectEl && !isFontAwesomeIcon(inspectEl)) {
+        return inspectEl;
+    }
+
+    const candidates = nameWrap.querySelectorAll('a, span[title], span');
+    for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        if (el.children.length === 0 && !isFontAwesomeIcon(el)) {
+            return el;
+        }
+    }
+    return null;
+}
+
+/**
  * Guarda cambios de edición de un prompt existente en el acto sin reconstruir toda la lista.
  */
 function bindInstantEditSave() {
@@ -1620,6 +1653,7 @@ function bindInstantEditSave() {
 
         event.preventDefault();
         event.stopPropagation();
+        event.stopImmediatePropagation();
 
         promptManager.updatePromptWithPromptEditForm?.(prompt);
 
@@ -1641,7 +1675,7 @@ function bindInstantEditSave() {
                 if (nameWrap) {
                     const newName = prompt.name || '';
                     nameWrap.dataset.pmName = newName;
-                    const titleEl = nameWrap.querySelector('.prompt-manager-inspect-action, span[title]');
+                    const titleEl = findPromptTitleElement(nameWrap);
                     if (titleEl) {
                         titleEl.textContent = newName;
                         titleEl.title = newName;
@@ -1753,6 +1787,7 @@ function isHeavyDisplayRegex(script) {
  */
 async function syncHeavyStreamRegexCache() {
     heavyStreamRegexSources.clear();
+    promptOnlyRegexSources.clear();
     const engine = await getRegexEngine();
     if (!engine) return;
 
@@ -1769,7 +1804,9 @@ async function syncHeavyStreamRegexCache() {
     for (let i = 0; i < activeScripts.length; i++) {
         const script = activeScripts[i];
         if (!script || script.disabled || !script.findRegex) continue;
-        if (isHeavyDisplayRegex(script)) {
+        if (script.promptOnly) {
+            promptOnlyRegexSources.add(script.findRegex);
+        } else if (isHeavyDisplayRegex(script)) {
             heavyStreamRegexSources.add(script.findRegex);
         }
     }
@@ -2034,7 +2071,8 @@ async function patchRegexProvider() {
             return regex;
         }
 
-        regex.__lpgHeavyStream = heavyStreamRegexSources.has(regexString) || regex.source.length >= 1200;
+        regex.__lpgHeavyStream = !promptOnlyRegexSources.has(regexString)
+            && (heavyStreamRegexSources.has(regexString) || regex.source.length >= 1200);
 
         if (patchedRegexes.has(regex)) {
             return regex;
@@ -2341,6 +2379,9 @@ function setupIdleAndWakeLockManager() {
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             resetIdleTimer();
+            if (isGenerationActive) {
+                acquireGenerationWakeLock();
+            }
         }
         syncIdlePowerState();
     });
@@ -2514,7 +2555,9 @@ function registerSillyTavernEvents() {
     if (event_types?.APP_READY) eventSource.on(event_types.APP_READY, refresh);
     if (event_types?.CHAT_CHANGED) {
         eventSource.on(event_types.CHAT_CHANGED, () => {
-            flushPendingSettingsSave(true);
+            flushPendingSettingsSave();
+            isGenerationActive = false;
+            releaseGenerationWakeLock();
             isActivelyStreaming = false;
             streamDeferredHit = false;
             lowerCacheRing.length = 0;
@@ -2552,16 +2595,18 @@ function registerSillyTavernEvents() {
         if (event_types?.[evt]) {
             eventSource.on(event_types[evt], (arg1) => {
                 if (evt === 'GENERATION_STARTED') {
+                    isGenerationActive = true;
                     isActivelyStreaming = false;
                     streamDeferredHit = false;
-                    flushPendingSettingsSave(true);
+                    flushPendingSettingsSave();
                     syncHeavyStreamRegexCache();
                     acquireGenerationWakeLock();
                 } else if (evt === 'MESSAGE_SENT') {
-                    flushPendingSettingsSave(true);
+                    flushPendingSettingsSave();
                 } else if (evt === 'MESSAGE_RECEIVED') {
                     finishStreamingPass(typeof arg1 === 'number' ? arg1 : Number(arg1));
                 } else if (evt === 'GENERATION_ENDED' || evt === 'GENERATION_STOPPED') {
+                    isGenerationActive = false;
                     releaseGenerationWakeLock();
                     finishStreamingPass();
                 }
