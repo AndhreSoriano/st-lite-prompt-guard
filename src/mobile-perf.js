@@ -1,10 +1,68 @@
 import {
+    CHAT_OPEN_LAST_MSG_TOP_OFFSET_PX,
+    CHAT_OPEN_SCROLL_STABILIZE_MS,
     DEHYDRATE_KEEP_RECENT,
     DEHYDRATE_MIN_CHILDREN,
     DEHYDRATE_MIN_HTML_LEN,
     IDLE_TIMEOUT_MS,
     OLD_MESSAGE_KEEP_COUNT,
+    RECENT_EAGER_IMAGE_MESSAGES,
 } from './constants.js';
+
+function isMesElement(el) {
+    if (!el) return false;
+    if (el.classList && typeof el.classList.contains === 'function') {
+        return el.classList.contains('mes');
+    }
+    return typeof el.matches === 'function' ? el.matches('.mes') : false;
+}
+
+/**
+ * Determina en O(1) si un mensaje pertenece a los últimos N mensajes del chat
+ * para evitar aplicar loading="lazy" en el tramo final visible al abrir.
+ * @param {Element | null | undefined} mesEl
+ * @param {number} [keepEagerCount]
+ * @returns {boolean}
+ */
+export function isRecentTailMessage(mesEl, keepEagerCount = RECENT_EAGER_IMAGE_MESSAGES) {
+    if (!mesEl || keepEagerCount <= 0) return false;
+    let mesAfter = 0;
+    let sibling = mesEl.nextElementSibling;
+    while (sibling) {
+        if (isMesElement(sibling)) {
+            mesAfter++;
+            if (mesAfter >= keepEagerCount) return false;
+        }
+        sibling = sibling.nextElementSibling;
+    }
+    return true;
+}
+
+/**
+ * Calcula la posición scrollTop objetivo al abrir o cambiar de chat.
+ * @param {'bottom' | 'last_start' | 'off' | string} mode
+ * @param {object} metrics
+ * @returns {number | null}
+ */
+export function computeChatOpenScrollTop(
+    mode,
+    {
+        scrollHeight,
+        clientHeight,
+        currentScrollTop = 0,
+        chatTop = 0,
+        lastMesTop = null,
+        topOffset = CHAT_OPEN_LAST_MSG_TOP_OFFSET_PX,
+    },
+) {
+    if (mode !== 'bottom' && mode !== 'last_start') return null;
+    const maxScrollTop = Math.max(0, scrollHeight - clientHeight);
+    if (mode === 'bottom' || typeof lastMesTop !== 'number' || !Number.isFinite(lastMesTop)) {
+        return maxScrollTop;
+    }
+    const rawTarget = currentScrollTop + (lastMesTop - chatTop) - topOffset;
+    return Math.max(0, Math.min(maxScrollTop, Math.round(rawTarget)));
+}
 
 /**
  * Crea el controlador de rendimiento móvil:
@@ -16,13 +74,18 @@ export function createMobilePerf({ getSettings, isStreaming = () => false }) {
     const lazyObservers = new Map();
     const processedReasoningSet = new WeakSet();
     const processedLazyImgSet = new WeakSet();
-    const observedDehydrateSet = new WeakSet();
+    let observedDehydrateSet = new WeakSet();
     const dehydratedMap = new Map();
 
     let chatObserver = null;
     let dehydrateObserver = null;
     let chatMaintenanceFrameId = null;
     let maintenanceDeferredDuringStream = false;
+
+    let openScrollRafId = null;
+    let openScrollResizeObserver = null;
+    let openScrollTimers = [];
+    let openScrollCleanupInteraction = null;
 
     let idleTimer = null;
     let wakeLockSafetyTimer = null;
@@ -32,12 +95,19 @@ export function createMobilePerf({ getSettings, isStreaming = () => false }) {
 
     function applyLazyImagesIn(root) {
         if (!getSettings().lazyImagesEnabled || !root || !(root instanceof Element || root instanceof Document)) return;
+        const chat = document.getElementById('chat');
         const imgs = root.querySelectorAll('img');
         for (let i = 0; i < imgs.length; i++) {
             const img = imgs[i];
             if (processedLazyImgSet.has(img)) continue;
-            if (img.loading !== 'lazy') img.loading = 'lazy';
             if (img.decoding !== 'async') img.decoding = 'async';
+            if (chat && chat.contains(img)) {
+                const mes = img.closest('.mes');
+                if (mes && isRecentTailMessage(mes, RECENT_EAGER_IMAGE_MESSAGES)) {
+                    continue;
+                }
+            }
+            if (img.loading !== 'lazy') img.loading = 'lazy';
             processedLazyImgSet.add(img);
         }
     }
@@ -365,7 +435,115 @@ export function createMobilePerf({ getSettings, isStreaming = () => false }) {
         resetIdleTimer();
     }
 
+    function cancelOpenScrollStabilizer() {
+        if (openScrollRafId !== null) {
+            cancelAnimationFrame(openScrollRafId);
+            openScrollRafId = null;
+        }
+        if (openScrollResizeObserver) {
+            openScrollResizeObserver.disconnect();
+            openScrollResizeObserver = null;
+        }
+        for (let i = 0; i < openScrollTimers.length; i++) {
+            clearTimeout(openScrollTimers[i]);
+        }
+        openScrollTimers = [];
+        if (openScrollCleanupInteraction) {
+            openScrollCleanupInteraction();
+            openScrollCleanupInteraction = null;
+        }
+    }
+
+    function applyOpenScrollPositionNow(mode) {
+        const chat = document.getElementById('chat');
+        const messages = chat?.querySelectorAll(':scope > .mes');
+        if (!chat || !messages || messages.length === 0) return false;
+
+        const scrollHeight = chat.scrollHeight;
+        const clientHeight = chat.clientHeight;
+        let target;
+
+        if (mode === 'last_start') {
+            const lastMes = messages[messages.length - 1];
+            const chatRect = chat.getBoundingClientRect();
+            const lastRect = lastMes.getBoundingClientRect();
+            target = computeChatOpenScrollTop(mode, {
+                scrollHeight,
+                clientHeight,
+                currentScrollTop: chat.scrollTop,
+                chatTop: chatRect.top,
+                lastMesTop: lastRect.top,
+            });
+        } else {
+            target = computeChatOpenScrollTop(mode, { scrollHeight, clientHeight });
+        }
+
+        if (target !== null && Math.abs(chat.scrollTop - target) > 1) {
+            chat.scrollTop = target;
+        }
+        return true;
+    }
+
+    function scrollChatOnOpen() {
+        cancelOpenScrollStabilizer();
+        const mode = getSettings().chatOpenScrollMode;
+        if (!mode || mode === 'off') return;
+
+        const chat = document.getElementById('chat');
+        if (!chat) return;
+
+        const onUserInteract = () => cancelOpenScrollStabilizer();
+        const opts = { passive: true };
+        chat.addEventListener('touchstart', onUserInteract, opts);
+        chat.addEventListener('wheel', onUserInteract, opts);
+        chat.addEventListener('pointerdown', onUserInteract, opts);
+        openScrollCleanupInteraction = () => {
+            chat.removeEventListener('touchstart', onUserInteract, opts);
+            chat.removeEventListener('wheel', onUserInteract, opts);
+            chat.removeEventListener('pointerdown', onUserInteract, opts);
+        };
+
+        openScrollRafId = requestAnimationFrame(() => {
+            openScrollRafId = null;
+            collapseOldReasoningBlocks();
+            trimOldChatMessages();
+            const currentMode = getSettings().chatOpenScrollMode;
+            if (!currentMode || currentMode === 'off') return;
+
+            const messages = chat.querySelectorAll(':scope > .mes');
+            if (messages.length === 0) return;
+
+            if (currentMode === 'last_start' && chat.scrollTop === 0) {
+                chat.scrollTop = chat.scrollHeight;
+                openScrollRafId = requestAnimationFrame(() => {
+                    openScrollRafId = null;
+                    applyOpenScrollPositionNow(getSettings().chatOpenScrollMode);
+                });
+            } else {
+                applyOpenScrollPositionNow(currentMode);
+            }
+
+            if (typeof ResizeObserver === 'function') {
+                openScrollResizeObserver = new ResizeObserver(() => {
+                    applyOpenScrollPositionNow(getSettings().chatOpenScrollMode);
+                });
+                openScrollResizeObserver.observe(chat);
+                const startIdx = Math.max(0, messages.length - 2);
+                for (let i = startIdx; i < messages.length; i++) {
+                    openScrollResizeObserver.observe(messages[i]);
+                }
+            }
+        });
+
+        openScrollTimers.push(
+            setTimeout(() => applyOpenScrollPositionNow(getSettings().chatOpenScrollMode), 150),
+            setTimeout(() => applyOpenScrollPositionNow(getSettings().chatOpenScrollMode), 320),
+            setTimeout(() => cancelOpenScrollStabilizer(), CHAT_OPEN_SCROLL_STABILIZE_MS),
+        );
+    }
+
     function onGenerationStarted() {
+        cancelOpenScrollStabilizer();
         isGenerationActive = true;
         acquireGenerationWakeLock();
     }
@@ -380,11 +558,13 @@ export function createMobilePerf({ getSettings, isStreaming = () => false }) {
     }
 
     function onChatChanged() {
+        cancelOpenScrollStabilizer();
         isGenerationActive = false;
         maintenanceDeferredDuringStream = false;
         releaseGenerationWakeLock();
         if (dehydrateObserver) {
             dehydrateObserver.disconnect();
+            observedDehydrateSet = new WeakSet();
         }
         dehydratedMap.clear();
         scheduleChatMaintenance();
@@ -418,6 +598,8 @@ export function createMobilePerf({ getSettings, isStreaming = () => false }) {
         onGenerationStarted,
         onGenerationEnded,
         onChatChanged,
+        scrollChatOnOpen,
+        cancelOpenScrollStabilizer,
         releaseGenerationWakeLock,
         getPerfSnapshot,
     };

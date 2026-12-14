@@ -45,6 +45,14 @@ export function mountExtensionSettings({
                 </label>
 
                 <div class="lpg-group-title">Chat, UI y rendimiento móvil (Global)</div>
+                <div class="lpg-select-row">
+                    <label for="lpg-setting-open-scroll">Posición al abrir/cambiar de chat</label>
+                    <select id="lpg-setting-open-scroll" class="text_pole lpg-select">
+                        <option value="bottom">Al final del todo (fondo del último mensaje)</option>
+                        <option value="last_start">Al inicio del último mensaje (leer desde arriba)</option>
+                        <option value="off">Desactivado (comportamiento nativo de SillyTavern)</option>
+                    </select>
+                </div>
                 <label class="lpg-check-row" for="lpg-setting-cv">
                     <input type="checkbox" id="lpg-setting-cv" />
                     <span>Virtualización CSS global (chat, personajes, lorebooks, Prompt Manager y regex)</span>
@@ -205,6 +213,20 @@ export function mountExtensionSettings({
             settings[key] = checkbox.checked;
             saveSettingsDebounced();
             onChange(checkbox.checked);
+        });
+    }
+
+    const openScrollSelect = wrapper.querySelector('#lpg-setting-open-scroll');
+    if (openScrollSelect) {
+        openScrollSelect.value = settings.chatOpenScrollMode;
+        openScrollSelect.addEventListener('change', () => {
+            settings.chatOpenScrollMode = openScrollSelect.value;
+            saveSettingsDebounced();
+            if (settings.chatOpenScrollMode !== 'off') {
+                mobilePerf.scrollChatOnOpen();
+            } else {
+                mobilePerf.cancelOpenScrollStabilizer();
+            }
         });
     }
 }

@@ -1,3 +1,8 @@
 .DS_Store
 Thumbs.db
 *.log
+.agent/
+.agents/
+GEMINI.md
+AGENTS.md
+ANALISIS_Y_SOLUCION.md

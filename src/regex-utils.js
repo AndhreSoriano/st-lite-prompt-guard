@@ -3,6 +3,8 @@ import {
     HEAVY_HTML_OUTPUT_REGEX,
     HEAVY_NEMO_REGEX_PATTERN,
     LOWER_CACHE_SIZE,
+    MAX_PREFILTER_BRANCHES,
+    REGEX_RESULT_CACHE_MAX_BYTES,
     REGEX_RESULT_CACHE_SIZE,
 } from './constants.js';
 
@@ -232,7 +234,7 @@ export function extractSingleBranchLiteral(branchPattern) {
 
 /**
  * Extrae uno o varios literales obligatorios (soporta secuencias simples, grupos envolventes
- * `(?:A|B)` y alternancias `A|B|C` de hasta 8 ramas cuando TODAS las ramas tienen literal >= 3 chars).
+ * `(?:A|B)` y alternancias `A|B|C` de hasta MAX_PREFILTER_BRANCHES ramas cuando TODAS las ramas tienen literal >= 3 chars).
  * @param {string} pattern
  * @returns {{ literals: string[], minLen: number } | null}
  */
@@ -240,7 +242,7 @@ export function extractRequiredLiterals(pattern) {
     if (!pattern || typeof pattern !== 'string') return null;
     const normalized = unwrapOuterGroup(pattern);
     const branches = splitTopLevelPipes(normalized);
-    if (branches.length === 0 || branches.length > 8) return null;
+    if (branches.length === 0 || branches.length > MAX_PREFILTER_BRANCHES) return null;
 
     if (branches.length === 1) {
         const lit = extractSingleBranchLiteral(branches[0]);
@@ -291,11 +293,15 @@ export function createLowerCache(size = LOWER_CACHE_SIZE) {
 }
 
 /**
- * Crea una caché LRU basada en Map para resultados de Regex (ideal para swipes repetidos).
- * @param {number} maxSize
+ * Crea una caché LRU basada en Map para resultados de Regex (ideal para swipes repetidos)
+ * con límite por número de entradas y presupuesto máximo de caracteres en memoria.
+ * @param {number} [maxSize]
+ * @param {number} [maxChars]
  */
-export function createLruCache(maxSize = REGEX_RESULT_CACHE_SIZE) {
+export function createLruCache(maxSize = REGEX_RESULT_CACHE_SIZE, maxChars = REGEX_RESULT_CACHE_MAX_BYTES) {
     const map = new Map();
+    const weights = new Map();
+    let totalChars = 0;
     let hits = 0;
     let misses = 0;
 
@@ -312,20 +318,35 @@ export function createLruCache(maxSize = REGEX_RESULT_CACHE_SIZE) {
             return val;
         },
         set(key, val) {
-            if (maxSize <= 0) return;
+            const weight = key.length + (typeof val === 'string' ? val.length : 0);
             if (map.has(key)) {
+                totalChars -= weights.get(key) || 0;
                 map.delete(key);
-            } else if (map.size >= maxSize) {
+                weights.delete(key);
+            }
+            if (maxSize <= 0 || maxChars <= 0 || weight > maxChars) {
+                return;
+            }
+            while (map.size >= maxSize || (map.size > 0 && totalChars + weight > maxChars)) {
                 const oldestKey = map.keys().next().value;
+                totalChars -= weights.get(oldestKey) || 0;
                 map.delete(oldestKey);
+                weights.delete(oldestKey);
             }
             map.set(key, val);
+            weights.set(key, weight);
+            totalChars += weight;
         },
         clear() {
             map.clear();
+            weights.clear();
+            totalChars = 0;
         },
         getStats() {
             return { size: map.size, hits, misses };
+        },
+        getTotalChars() {
+            return totalChars;
         },
     };
 }

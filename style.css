@@ -1,5 +1,5 @@
 /* ==========================================================================
- * Lite Prompt Guard (Mobile) v2.0.0 - Hoja de estilos única cacheable
+ * Lite Prompt Guard (Mobile) v2.2.0 - Hoja de estilos única cacheable
  * ========================================================================== */
 
 /* Ocultamiento puro por CSS: cero eliminación o movimiento de nodos */
@@ -149,6 +149,26 @@
     cursor: pointer;
 }
 
+#lpg-settings-panel .lpg-select-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 8px;
+}
+
+#lpg-settings-panel .lpg-select-row label {
+    font-size: 12.5px;
+    opacity: 0.92;
+}
+
+#lpg-settings-panel .lpg-select {
+    width: 100%;
+    height: 32px;
+    padding: 4px 8px;
+    font-size: 12.5px;
+    box-sizing: border-box;
+}
+
 #lpg-regex-stats,
 #lpg-perf-stats {
     font-size: 12px;
@@ -214,7 +234,7 @@ html.lpg-tab-hidden * {
  * ========================================================================== */
 
 /* 1. Virtualización nativa CSS global (html.lpg-cv) */
-html.lpg-cv #chat > .mes {
+html.lpg-cv #chat > .mes:not(:nth-last-child(-n+4)) {
     content-visibility: auto;
     contain-intrinsic-size: auto 220px;
 }
@@ -270,6 +290,16 @@ html.lpg-gpu-lite .avatar {
 html.lpg-gpu-lite .drawer-content,
 html.lpg-gpu-lite .mes {
     text-shadow: none !important;
+}
+
+html.lpg-gpu-lite #bg1,
+html.lpg-gpu-lite #bg2,
+html.lpg-gpu-lite #bg_custom {
+    filter: none !important;
+    -webkit-filter: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: none !important;
 }
 
 /* Pausa animaciones continuas en mensajes anteriores al último para ahorrar GPU/batería */

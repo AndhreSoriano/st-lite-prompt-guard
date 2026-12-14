@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, EXTENSION_KEY } from './constants.js';
+import { CHAT_OPEN_SCROLL_MODES, DEFAULT_SETTINGS, EXTENSION_KEY } from './constants.js';
 
 /**
  * Crea el gestor de configuración persistente y sincronización de clases CSS en <html>.
@@ -17,6 +17,9 @@ export function createSettingsManager(extensionSettings) {
             if (typeof settings[key] !== typeof defaultVal) {
                 settings[key] = defaultVal;
             }
+        }
+        if (!CHAT_OPEN_SCROLL_MODES.includes(settings.chatOpenScrollMode)) {
+            settings.chatOpenScrollMode = DEFAULT_SETTINGS.chatOpenScrollMode;
         }
         return settings;
     }

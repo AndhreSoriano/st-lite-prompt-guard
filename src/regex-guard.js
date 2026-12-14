@@ -208,7 +208,8 @@ export function createRegexGuard({ getRegexEngine, getSettings, stScript, onChat
                         }
                     }
 
-                    const canCache = settings.regexResultCacheEnabled
+                    const canCache = !isActivelyStreaming
+                        && settings.regexResultCacheEnabled
                         && typeof replaceValue === 'string'
                         && target.length <= REGEX_RESULT_CACHE_MAX_LEN;
                     let cacheKey = null;
