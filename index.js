@@ -1,5 +1,5 @@
 /**
- * Lite Prompt Guard (Mobile) v2.2.0
+ * Lite Prompt Guard (Mobile) v2.2.1
  *
  * Orquestador principal de SillyTavern (Termux / Android / Brave).
  * Centraliza los imports de SillyTavern, enlaza eventos y coordina los módulos de src/.
@@ -80,6 +80,11 @@ function registerSillyTavernEvents() {
             regexGuard.clearCaches();
             mobilePerf.onChatChanged();
             refresh();
+            mobilePerf.scrollChatOnOpen();
+        });
+    }
+    if (event_types?.CHAT_LOADED) {
+        eventSource.on(event_types.CHAT_LOADED, () => {
             mobilePerf.scrollChatOnOpen();
         });
     }
@@ -166,6 +171,9 @@ jQuery(() => {
     pmController.observePromptManager();
     mobilePerf.observeLazyContainers();
     registerSillyTavernEvents();
+    if (document.querySelector('#chat > .mes')) {
+        mobilePerf.scrollChatOnOpen();
+    }
     setTimeout(() => {
         pmController.patchPromptManager();
         regexGuard.patchRegexProvider();

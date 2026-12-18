@@ -11,6 +11,7 @@ import {
 import { createSettingsManager } from '../src/settings.js';
 import {
     computeChatOpenScrollTop,
+    computeRestoredScrollTop,
     isRecentTailMessage,
 } from '../src/mobile-perf.js';
 import { createRegexGuard } from '../src/regex-guard.js';
@@ -310,4 +311,66 @@ test('createRegexGuard: no escribe en la caché LRU durante streaming para prote
     guard.resetStreamingState();
     assert.equal('final <tag>swipe1</tag>'.replace(rx, '[$1]'), 'final [swipe1]');
     assert.equal(guard.getCacheStats().hits, 1);
+});
+
+test('computeRestoredScrollTop: restaura fondo, ancla de lectura media y respeta intención del usuario', () => {
+    // Sin snapshot -> null
+    assert.equal(
+        computeRestoredScrollTop(null, { scrollHeight: 5000, clientHeight: 800, currentScrollTop: 0 }),
+        null,
+    );
+
+    // Estaba al fondo y Brave reseteó scrollTop a 0 -> vuelve al fondo
+    assert.equal(
+        computeRestoredScrollTop(
+            { wasAtBottom: true, distanceFromBottom: 12, scrollTop: 4188 },
+            { scrollHeight: 5000, clientHeight: 800, currentScrollTop: 0 },
+        ),
+        4188,
+    );
+
+    // Estaba al fondo y ya sigue al fondo (<=4px) -> no mueve nada
+    assert.equal(
+        computeRestoredScrollTop(
+            { wasAtBottom: true, distanceFromBottom: 0, scrollTop: 4200 },
+            { scrollHeight: 5000, clientHeight: 800, currentScrollTop: 4197 },
+        ),
+        null,
+    );
+
+    // Lectura a mitad de chat con ancla de mensaje tras reset a 0 -> restaura posición exacta
+    assert.equal(
+        computeRestoredScrollTop(
+            { wasAtBottom: false, scrollTop: 2100, anchorMesId: '14', anchorOffset: 45 },
+            { scrollHeight: 5000, clientHeight: 800, currentScrollTop: 0, chatTop: 100, anchorMesTop: 2155 },
+        ),
+        2100,
+    );
+
+    // Lectura a mitad de chat sin nodo ancla -> fallback a snapshot.scrollTop acotado
+    assert.equal(
+        computeRestoredScrollTop(
+            { wasAtBottom: false, scrollTop: 2100, anchorMesId: null, anchorOffset: 0 },
+            { scrollHeight: 5000, clientHeight: 800, currentScrollTop: 0 },
+        ),
+        2100,
+    );
+
+    // Lectura a mitad de chat cuando el scroll no saltó (<=24px) -> null
+    assert.equal(
+        computeRestoredScrollTop(
+            { wasAtBottom: false, scrollTop: 2100, anchorMesId: null, anchorOffset: 0 },
+            { scrollHeight: 5000, clientHeight: 800, currentScrollTop: 2110 },
+        ),
+        null,
+    );
+
+    // Usuario estaba arriba intencionalmente -> null
+    assert.equal(
+        computeRestoredScrollTop(
+            { wasAtBottom: false, scrollTop: 0, anchorMesId: '0', anchorOffset: 0 },
+            { scrollHeight: 5000, clientHeight: 800, currentScrollTop: 0 },
+        ),
+        null,
+    );
 });

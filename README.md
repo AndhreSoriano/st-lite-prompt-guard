@@ -1,16 +1,16 @@
 # Lite Prompt Guard (Mobile) para SillyTavern
 
-Extensión ultraligera para **SillyTavern (`v2.2.0`)** optimizada para **Termux + Android / Brave** y navegadores móviles basados en Chromium. Diseñada para eliminar tirones, reducir el consumo de RAM/GPU y acelerar **cualquier preset** (predeterminado, personalizado, NemoEngine, Marinara, Celia, PixiJB, etc.), chats largos y sesiones con cientos de scripts Regex activos.
+Extensión ultraligera para **SillyTavern (`v2.2.1`)** optimizada para **Termux + Android / Brave** y navegadores móviles basados en Chromium. Diseñada para eliminar tirones, reducir el consumo de RAM/GPU y acelerar **cualquier preset** (predeterminado, personalizado, NemoEngine, Marinara, Celia, PixiJB, etc.), chats largos y sesiones con cientos de scripts Regex activos.
 
 ---
 
 ## ¿Qué soluciona?
 
-| Situación en SillyTavern móvil | Sin optimizar | Con Lite Prompt Guard `v2.2.0` |
+| Situación en SillyTavern móvil | Sin optimizar | Con Lite Prompt Guard `v2.2.1` |
 | :--- | :--- | :--- |
 | **Prompt Manager con 400–630+ bloques** | Reconstruye el DOM y `.sortable()` en cada clic; dispara *dry-run* de tokens aunque el panel esté cerrado | Toggle y edición *in-place* **O(1)** (`< 0.1 ms`), Render Guard con panel cerrado, secciones colapsables y `⇅` bajo demanda |
 | **260+ scripts Regex en Streaming y Swipes** | Evalúa cada Regex completo token tras token y repite el trabajo al volver entre swipes | **Streaming Ligero**, pre-filtro literal O(1) de hasta **20 ramas**, y **caché LRU** (`240` entradas / `2 MB`) protegida en streaming |
-| **Abrir un chat largo en móvil** | Si desactivaste *Auto-scroll* o usas tarjetas altas, el chat puede abrir arriba del todo o quedarse corto al expandirse | **Posicionamiento configurable al abrir/cambiar de chat** (*Al final*, *Inicio del último mensaje*, *Desactivado*) con estabilización cancelable al tocar |
+| **Abrir un chat o minimizar Brave en móvil** | Si desactivaste *Auto-scroll* o Brave dispara `resize` al minimizar/volver (`position: fixed` de SillyTavern), el chat vuelve arriba del todo | **Posicionamiento al abrir/cambiar de chat** + **Guardián de scroll al minimizar/reanudar** que restaura el punto exacto tras `visibilitychange` / `resize` |
 | **Chats de 80–300+ mensajes con tarjetas HTML** | Miles de nodos DOM activos en RAM provocan pausas de GC, sobrecalentamiento y caídas de FPS | **Deshidratación DOM automática (`>30` mensajes)** vía `IntersectionObserver` preservando altura, compactación `>25` y virtualización CSS |
 | **Fondos con blur, animaciones y batería** | `backdrop-filter`, `filter: blur()` en `#bg1`/`#bg2` y `@keyframes` consumen GPU en cada frame de scroll | **GPU Lite** (paneles, mensajes y fondos `#bg1`/`#bg2`/`#bg_custom`), reposo visual tras 12 s y **WakeLock** en generación |
 
@@ -32,7 +32,7 @@ Extensión ultraligera para **SillyTavern (`v2.2.0`)** optimizada para **Termux 
 
 ---
 
-## Características detalladas (`v2.2.0`)
+## Características detalladas (`v2.2.1`)
 
 ### 1. Chat, Scroll Inteligente y Ahorro de RAM / GPU
 - **Posición configurable al abrir o cambiar de chat (`v2.1.0`):** selector directo en Extensions para elegir entre:
@@ -40,6 +40,7 @@ Extensión ultraligera para **SillyTavern (`v2.2.0`)** optimizada para **Termux 
   - **Al inicio del último mensaje (leer desde arriba)** — útil para respuestas largas.
   - **Desactivado** — mantiene el comportamiento nativo de SillyTavern.
   - Funciona incluso si desactivaste *Auto-scroll chat to bottom* para leer cómodo durante el streaming, excluye los últimos mensajes de `content-visibility: auto` (últimos 4) y `loading="lazy"` (últimos 3), y cancela la estabilización al instante si tocas la pantalla o haces scroll manual.
+- **Guardián de scroll al minimizar/reanudar Brave (`v2.2.1`):** guarda un snapshot continuo de tu posición (incluyendo ancla al mensaje visible si lees historial antiguo), ignora resets falsos provocados por el `position: fixed` de SillyTavern en `resize` móvil y restaura automáticamente tu posición al volver a abrir la app (`visibilitychange`, `pageshow`, `resume`, `resize`).
 - **Deshidratación automática del DOM (`>30` mensajes):** mediante `IntersectionObserver` (`rootMargin: 900px`), los mensajes más antiguos que salen fuera de pantalla vacían temporalmente su subárbol HTML en memoria manteniendo su altura exacta (`min-height`) y se rehidratan al instante al volver hacia arriba.
 - **Compactación de mensajes antiguos (`>25`):** añade `.lpg-old-mes` con contención estricta de layout/paint y sin animaciones ni filtros costosos.
 - **Virtualización CSS global (`lpg-cv`):** aplica `content-visibility: auto` en chat (excepto los 4 últimos mensajes), lista de personajes, lorebooks, lista de scripts Regex y filas del Prompt Manager (incluyendo filas expandidas).
@@ -80,7 +81,7 @@ Extensión ultraligera para **SillyTavern (`v2.2.0`)** optimizada para **Termux 
 
 ```text
 st-lite-prompt-guard/
-├── manifest.json          # Metadatos SillyTavern (js: index.js, css: style.css, v2.2.0)
+├── manifest.json          # Metadatos SillyTavern (js: index.js, css: style.css, v2.2.1)
 ├── index.js               # Orquestador principal e integración de eventos de SillyTavern
 ├── style.css              # Hoja de estilos única cacheable controlada por clases en <html>
 ├── src/
